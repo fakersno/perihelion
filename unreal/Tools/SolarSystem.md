@@ -17,8 +17,10 @@ It writes `unreal/SourceAssets/Solar/earth.ephf` (about 9 MB).
 
 ## Editor build
 
-Requires an Unreal Engine 5.8 project that provides the `Perihelion` / `PerihelionEditor` C++
-modules (the UE project itself is not part of this repository). From the UE project root:
+Requires Unreal Engine 5.8.3 and the project modules under `unreal/Source/`
+(`Perihelion`, `PerihelionEditor`, `PerihelionShaders`); the UE C++ module code, config and
+`Perihelion.uproject` are included in this repository, while generated Content assets and
+third-party plugins are not. From the `unreal/` project root:
 
 ```bat
 UnrealEditor-Cmd.exe Perihelion.uproject -unattended -nullrhi -ddc=PerihelionLocal ^

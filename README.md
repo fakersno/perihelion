@@ -12,9 +12,10 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 每一步都可复现、可局部重生成、可被数值校验——这使它适合作为大模型在游戏内容生成场景中的**可调用工具**与
 **可验证环境**。
 
-> **仓库范围**：Unreal 工程本体（C++ 源码、Content 资产、配置、Shader、插件、引擎二进制）**不包含在本仓库中**。
-> 离线地形工具可以独立运行；`unreal/Tools/` 下的编辑器构建脚本需要本地的完整 Perihelion UE 工程才能执行，
-> 在本仓库中作为管线实现保留。当前仓库**不包含 LLM 训练/推理代码**，下文“大模型相关”部分明确区分已有能力与研究/接口方向。
+> **仓库范围**：包含星球生成管线脚本，以及这些脚本在 Unreal Engine 中依赖的最小 C++ 模块与项目配置
+> （`unreal/Source/` 下的 `Perihelion` / `PerihelionEditor` / `PerihelionShaders` 模块、`unreal/Shaders/`、
+> `unreal/Config/`、`unreal/Perihelion.uproject`）。Unreal 工程中的 Content 资产、第三方插件与引擎二进制不包含在仓库中。
+> 当前仓库**不包含 LLM 训练/推理代码**，下文“大模型相关”部分明确区分已有能力与研究/接口方向。
 
 ## 为什么这是一个 AI / 大模型相关项目
 
@@ -73,13 +74,19 @@ unreal/Tools/terrain/
   scout.py       从地形中自动挑选适合取景的机位
         │  写出 unreal/SourceAssets/ 下的生成数据（已在 .gitignore 中忽略）
         ▼
-Unreal Editor 构建阶段（编辑器内 Python，需要 Perihelion UE 工程）
+Unreal Editor 构建阶段（编辑器内 Python + 本仓库的 UE C++ 模块）
 unreal/Tools/
   fetch_polyhaven*.py  下载 CC0 Poly Haven 表面扫描贴图与模型（行星材质素材）
   build_slice.py       基础星球切片：材质图、地形分块、海洋、云、地表覆盖、天体资产与基础关卡
   build_solar.py       太阳系生成器：太阳、八大行星、月球/木卫一/木卫二/土卫六、轨道与关卡
   build_nacre.py       Nacre / NacreShard 星球构建
   SolarSystem.md       太阳系管线说明
+unreal/Source/         UE C++ 模块源码（脚本实际调用）
+  Perihelion/          运行时：天体/参考系/高度场/近地面/海洋/天空/玩家/HUD
+  PerihelionEditor/    编辑器构建器：PlanetBuilder（地形/海洋/高度图/属性图）、Input/Cloud/MaterialBuilder
+  PerihelionShaders/   GPU 海洋 FFT 全局着色器模块
+unreal/Shaders/        PerihelionOcean.usf
+unreal/Config/、unreal/Perihelion.uproject   项目设置与模块声明
 ```
 
 ## 快速开始：离线地形工具
@@ -107,12 +114,27 @@ cd unreal/Tools/terrain
 核心格式：`.ephf` 是自定义高度场（`EPHF` 头 + 分辨率 + 高度范围 + 量化高度 + flow/young/ice/cover 四张掩码），
 `.npz` 保留侵蚀后的高度、岩石、流量、阶地等地貌场，供预览与调试使用。
 
-## Unreal Editor 构建（需要完整 UE 工程）
+## Unreal Editor 构建（UE 5.8.3）
 
-这一阶段把离线数据变成引擎内的星球。需要 Unreal Engine 5.8.3 以及提供 `Perihelion`、
-`PerihelionEditor`、`PerihelionShaders` C++ 模块的完整 UE 工程（本仓库不包含），在 UE 工程根目录执行：
+这一阶段把离线数据变成引擎内的星球。仓库已包含所需的 UE C++ 模块源码（`unreal/Source/`）、
+`unreal/Shaders/`、项目配置与 `Perihelion.uproject`；Content 资产、第三方插件和引擎二进制需要在本机准备。
+
+### UE 模块与插件依赖
+
+| 模块 / 依赖 | 职责 | 管线中的作用 |
+|---|---|---|
+| `Perihelion`（Runtime） | 天体定义与参考系、地形高度场、近地面/地表覆盖、海洋、天空与玩家 | 运行时与 DataAsset 类型定义 |
+| `PerihelionEditor`（Editor） | `PerihelionPlanetBuilder`、`PerihelionInputBuilder`、`PerihelionCloudBuilder`、`PerihelionMaterialBuilder` | `build_slice.py` / `build_solar.py` / `build_nacre.py` 直接调用：地形分块、海洋网格、高度场、属性图、水深图等 |
+| `PerihelionShaders`（Runtime，PostConfigInit） | 注册 `/PerihelionShaders` 虚拟目录与 GPU 海洋 FFT 计算着色器 | 海洋材质依赖 `Shaders/PerihelionOcean.usf` |
+
+- **引擎自带插件**：EnhancedInput、Niagara、ProceduralMeshComponent、PythonScriptPlugin、EditorScriptingUtilities、InterchangeEditor（`.uproject` 已声明）。
+- **可选插件**：DLSS、VoxelWorlds、ModelContextProtocol、VibeUE 在 `.uproject` 中标为 Optional，不安装也能运行星球构建管线；
+  其中 DLSS / StreamlineNGX / VoxelWorlds 属于第三方二进制或独立插件，不在本仓库内。
+
+### 运行步骤
 
 ```bat
+:: 在 unreal/ 工程目录下执行（先编译 PerihelionEditor 目标，并完成离线地形烘焙与 Poly Haven 扫描下载）
 :: 基础星球切片：材质、地形分块、海洋、云、天体与基础关卡
 UnrealEditor-Cmd.exe Perihelion.uproject -Unattended -NullRHI -NoSound -NoSplash -nop4 -NoHotReload ^
     -ExecutePythonScript=Tools/build_slice.py
@@ -131,12 +153,12 @@ UnrealEditor-Cmd.exe Perihelion.uproject -Unattended -NullRHI -NoSound -NoSplash
 - [`docs/research/`](docs/research)：地形设计、侵蚀、月球地貌、高空视角、海洋与体积云的研究笔记
 - [`unreal/Tools/SolarSystem.md`](unreal/Tools/SolarSystem.md)：太阳系生成管线的参数与重建步骤
 
-> 两篇中文深度文档会引用完整工程中的 C++ 运行时与 Shader 文件作为实现说明；这些文件不在本仓库内。
+> 两篇中文深度文档会引用完整工程中的运行时/材质实现作为说明，部分引擎侧文件不在本仓库内。
 
 ## 仓库不包含的内容
 
-- Unreal 工程的 C++ 源码（`Source/`）、资产（`Content/`）、配置（`Config/`）、Shader、插件与项目文件
-- 引擎二进制、打包产物、导入的扫描贴图与音频素材（体积大或涉及第三方许可）
+- Unreal 工程中的 Content 资产（导入的扫描贴图、网格、音频、生成的地形分块与关卡）；这些由管线脚本重新生成
+- 第三方插件（DLSS / VoxelWorlds / StreamlineNGX）与引擎二进制、打包产物
 - 生成的中间数据：`unreal/SourceAssets/`、`unreal/Saved/`、`unreal/Intermediate/` 等
 - LLM 训练 / 推理代码（大模型相关部分为接口设计与研究路线，见上文 Roadmap）
 

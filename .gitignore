@@ -1,6 +1,6 @@
-# Local-only Unreal Engine project (not part of this repository) -------------
-# The UE project (C++ source, content, config, plugins, binaries, caches) stays
-# local. Only the planet-generation pipeline under unreal/Tools is tracked.
+# Local-only Unreal project parts (content, third-party plugins, binaries) stay
+# local. Tracked: the planet-generation pipeline under unreal/Tools plus the
+# minimal UE module code it needs (Source, Shaders, Config, .uproject).
 /unreal/*
 !/unreal/Tools/
 /unreal/Tools/*
@@ -13,6 +13,13 @@
 !/unreal/Tools/fetch_polyhaven_alpha.py
 !/unreal/Tools/fetch_polyhaven_ids.py
 !/unreal/Tools/SolarSystem.md
+!/unreal/Source/
+!/unreal/Shaders/
+!/unreal/Config/
+!/unreal/Perihelion.uproject
+# Per-user editor settings (local ports, layouts)
+/unreal/Config/DefaultEditorPerProjectUserSettings.ini
+/unreal/Config/*UserSettings.ini
 
 # --- Generated source assets / build output ------------------------------------
 /unreal/SourceAssets/
