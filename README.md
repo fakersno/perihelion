@@ -1,31 +1,44 @@
-# Perihelion · 程序化星球生成管线
+# Perihelion · 面向大模型 Agent 的程序化星球生成管线
+
+> **AI-ready Procedural Planet Generation Pipeline** — 输入参数化的世界设计，输出确定、可复现、可验证的星球地形、海洋、材质与关卡资产。  
+> 一套可被 LLM / 多模态 Agent 编排、评测和迭代的 PCG（Procedural Content Generation）引擎。
 
 Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙盒。本仓库只保留其中**生成星球的构建管线**：
 从离线地形合成（立方球网格、梯度噪声、河流侵蚀、海洋波浪谱），到 Unreal 编辑器侧的 Python 构建脚本
 （把高度场变成地形分块、行星材质、海洋、云层、天体资产和关卡）。
 
+与“文生图 / 文生 3D”的端到端黑盒生成不同，这条管线由显式的几何与物理求解器驱动：输入是一份参数化的世界
+规格（世界尺寸、地质、气候、轨道、随机种子），输出是可检查的高度场、地貌掩码、地形网格、材质、海洋与关卡。
+每一步都可复现、可局部重生成、可被数值校验——这使它适合作为大模型在游戏内容生成场景中的**可调用工具**与
+**可验证环境**。
+
 > **仓库范围**：Unreal 工程本体（C++ 源码、Content 资产、配置、Shader、插件、引擎二进制）**不包含在本仓库中**。
 > 离线地形工具可以独立运行；`unreal/Tools/` 下的编辑器构建脚本需要本地的完整 Perihelion UE 工程才能执行，
-> 在本仓库中作为管线实现保留。
+> 在本仓库中作为管线实现保留。当前仓库**不包含 LLM 训练/推理代码**，下文“大模型相关”部分明确区分已有能力与研究/接口方向。
 
-![Perihelion](media/cover.jpg)
+## 为什么这是一个 AI / 大模型相关项目
 
-## 生成的星球
+| 视角 | 本项目的对应实现 | 与 LLM / 大模型的关系 |
+|---|---|---|
+| **可控生成（Conditioned Generation）** | 用 `WORLDS`、地质参数、气候参数与 seed 控制地形和行星外观（`world.py`、`solar.py`、`build_solar.py`） | 类似扩散模型的条件输入，但条件是显式、可解释、可单独干预的参数，而不是隐空间向量；便于 LLM 生成/修改世界规格 |
+| **由粗到细的多尺度生成** | 地形从 256 分辨率开始，逐级细化到 512 / 1024 / 2048（`bake.py`、`solar.py`） | 与多尺度扩散 / 由粗到细自回归生成的思想一致：先确定大尺度结构，再逐层叠加细节 |
+| **可验证奖励（Verifiable Reward）** | 求解器直接产出坡度、汇水面积、河网、海平面、冰盖与植被掩码等物理/几何量（`erode.py`、`.ephf` 掩码） | 可作为 LLM Agent 或强化学习（RLHF / RLAIF）中的**程序化 verifier**，无需人工打分即可判断地形是否物理合理 |
+| **视觉反馈闭环** | 离线渲染光照地球预览图（`preview.py`），并自动挑选取景机位（`scout.py`） | 可把预览图交给 VLM 做美学/合理性 Critic，把“生成 → 视觉评价 → 参数修正”闭合成 Agent 迭代循环 |
+| **Agent 工具编排（Tool Use）** | 管线脚本是确定性 CLI / Python 模块，接口清晰、可重复执行 | 可被 LLM Planner 通过工具调用编排：理解需求 → 生成世界规格 → 调用生成器 → 读取预览与指标 → 修正参数 |
+| **世界模型 / 多模态数据引擎** | 可批量生成配对的（世界参数、高度场、掩码、渲染预览）数据 | 可用于训练或评测多模态大模型的空间推理、物理一致性与程序化内容生成能力，构建可控的 world-model benchmark |
 
-以下截图全部由这套管线生成的世界在引擎内实时渲染得到，只展示程序化生成的地形星球（地球、火星、月球）。
+## 与大模型结合的方向（Roadmap）
 
-<table>
-<tr>
-<td width="33%" align="center"><img src="media/planets/01_earth.jpg" width="100%" alt="Earth"><br><sub><b>Earth</b> · oceans, clouds and weather</sub></td>
-<td width="33%" align="center"><img src="media/planets/02_earth_africa.jpg" width="100%" alt="Earth from orbit"><br><sub><b>Earth</b> · Africa and Europe from orbit</sub></td>
-<td width="33%" align="center"><img src="media/planets/03_earth_night.jpg" width="100%" alt="Earth at night"><br><sub><b>Earth at night</b> · city lights along the terminator</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="media/planets/04_mars.jpg" width="100%" alt="Mars"><br><sub><b>Mars</b> · polar ice and rust-red plains</sub></td>
-<td align="center"><img src="media/planets/05_moon.jpg" width="100%" alt="The Moon"><br><sub><b>Moon</b> · cratered highlands and maria</sub></td>
-<td align="center"><img src="media/planets/06_earthrise.jpg" width="100%" alt="Earth with day and night sides"><br><sub><b>Earth</b> · day meets night over the ocean</sub></td>
-</tr>
-</table>
+以下是基于现有管线可以自然延伸的研究方向，**属于规划/设想，并非本仓库已经实现的功能**：
+
+- **自然语言 → 世界规格**：让 LLM 把“生成一颗类地行星 / 火星风格荒漠 / 多山群岛世界”翻译成结构化的
+  `world spec`（尺寸、地质特征、气候、海平面、seed），再交给确定性管线生成。
+- **LLM Planner + Tool Use**：把 `terrain/` 与 `build_*.py` 包装成 Agent 工具集，让大模型自动拆解并执行
+  离线烘焙、预览、取景、编辑器构建等步骤。
+- **VLM Critic 闭环**：利用 `preview.py` 的离线渲染图和 `.ephf` / `.npz` 指标，让多模态模型评价地形是否
+  “像真实星球”，并把评价反馈给参数搜索或 LLM，形成可验证的自我修正循环。
+- **程序化数据生成与评测**：把管线作为数据引擎，批量产出带真值标签（高度、坡度、流域、气候掩码）的星球数据，
+  用于研究大模型的世界模型一致性、空间推理与可控内容生成。
 
 ## 技术亮点
 
@@ -39,7 +52,8 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
   Python 在 Unreal Editor 中程序化搭建材质图、地形分块、海洋网格、天体 DataAsset 与关卡（`build_slice.py`、`build_solar.py`）。
 - **FFT 海洋**：基于 Tessendorf 风浪谱的逆傅里叶变换生成可循环的海面位移与坡度，并提供离线烘焙的
   法线/波浪贴图（`water.py`、`ocean_fft.py`）。
-- **可独立验证**：离线地形工具不依赖 Unreal Engine，直接生成高度场、光照地球预览图和取景机位，便于快速迭代算法。
+- **可独立验证**：离线地形工具不依赖 Unreal Engine，直接生成高度场、光照地球预览图和取景机位，便于快速迭代算法，
+  也便于接入自动化评测与 Agent 循环。
 
 ## 管线结构
 
@@ -124,6 +138,7 @@ UnrealEditor-Cmd.exe Perihelion.uproject -Unattended -NullRHI -NoSound -NoSplash
 - Unreal 工程的 C++ 源码（`Source/`）、资产（`Content/`）、配置（`Config/`）、Shader、插件与项目文件
 - 引擎二进制、打包产物、导入的扫描贴图与音频素材（体积大或涉及第三方许可）
 - 生成的中间数据：`unreal/SourceAssets/`、`unreal/Saved/`、`unreal/Intermediate/` 等
+- LLM 训练 / 推理代码（大模型相关部分为接口设计与研究路线，见上文 Roadmap）
 
 材质使用的表面扫描来自 [Poly Haven](https://polyhaven.com)（CC0），由 `fetch_polyhaven*.py` 重新下载。
 
