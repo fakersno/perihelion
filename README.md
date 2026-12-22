@@ -20,7 +20,7 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 
 ## 星球表现
 
-以下截图是管线构建的 Cinnabar、Hush、Mercury 在 Unreal Engine 5.8 中的实时渲染（1600×900，通过 `PerihelionCapture` 的自由相机批量拍摄）。
+以下截图是管线构建的 Cinnabar、Hush、Mercury、Vesper 与 Alabaster 在 Unreal Engine 5.8 中的实时渲染（1600×900，通过 `PerihelionCapture` 的自由相机批量拍摄）。
 
 <table>
 <tr>
@@ -32,6 +32,16 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 <td align="center"><img src="media/cinnabar_canyon.jpg" width="100%" alt="Cinnabar canyon horizon"><br><sub><b>Cinnabar · 低空峡谷</b> — 逆光下的峡谷边缘与尘霾地平线</sub></td>
 <td align="center"><img src="media/hush_craters.jpg" width="100%" alt="Hush craters"><br><sub><b>Hush · 环形山近景</b> — 低角度光照下的撞击坑细节</sub></td>
 <td align="center"><img src="media/mercury_basin.jpg" width="100%" alt="Mercury basin"><br><sub><b>Mercury · 撞击盆地</b> — Caloris 盆地边缘的斜视特写</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="media/vesper_ring_orbit.jpg" width="100%" alt="Vesper ring continent"><br><sub><b>Vesper · 环形大陆</b> — The Crown 环陆环抱内海 The Basin，两道海峡通向大洋</sub></td>
+<td align="center"><img src="media/vesper_blade_vigil.jpg" width="100%" alt="Vesper The Blade and Vigil"><br><sub><b>Vesper · 新月长岛 The Blade</b> — 单面雪脊与卫星 Vigil</sub></td>
+<td align="center"><img src="media/vesper_heart_shore.jpg" width="100%" alt="Vesper The Heart from the inner shore"><br><sub><b>Vesper · 内海岸边</b> — 从 The Basin 岸边远眺中心火山岛 The Heart</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="media/alabaster_canyon_orbit.jpg" width="100%" alt="Alabaster Slab and Scar"><br><sub><b>Alabaster · 高原与大峡谷</b> — The Slab 桌状高原被 The Scar 横切，低处为盐原 The Pan</sub></td>
+<td align="center"><img src="media/alabaster_canyon_floor.jpg" width="100%" alt="Alabaster canyon floor"><br><sub><b>Alabaster · 峡谷谷底</b> — 层状岩壁之间的碧绿浅水与沙洲</sub></td>
+<td align="center"><img src="media/alabaster_atolls.jpg" width="100%" alt="Alabaster Lace atolls"><br><sub><b>Alabaster · The Lace 环礁群</b> — 浅海台地上的七个环礁与泻湖</sub></td>
 </tr>
 </table>
 
