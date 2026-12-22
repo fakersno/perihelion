@@ -2696,7 +2696,15 @@ float clear = sqrt(max(dot(d, d) - along * along, 0.0)) - RadiusCm;
 // their light over the sun's, about two in a hundred thousand), not by the noon sun the engine would
 // give it. Ten orders of brightness lie between, so the dusk edge is blended in stops, not linearly,
 // and widely, or it is a cliff.
-float lit = along >= 0.0 ? 1.0 : smoothstep(-40000.0, 150000.0, clear);
+// The edge lies where the line to the sun is just tangent to the ground (clear = 0), not at the
+// cloud's own horizon: a deck a few hundred metres up on a world a few kilometres across sees the
+// sun until it is nearly twenty degrees below the horizon. The two halves also have to meet at the
+// horizon (along = 0), where clear is the cloud's own height; judging them separately (1 on the day
+// side, then a band narrower than that height on the other) stepped lit from 1 straight to a
+// thousandth along a straight line through the terminator, plain in every view of the night side.
+float altitude = sqrt(dot(d, d)) - RadiusCm;
+float penumbra = min(15000.0, altitude);
+float lit = along >= 0.0 ? 1.0 : smoothstep(-penumbra, penumbra, clear);
 return exp2(lerp(log2(max(Unlit, 1e-7)), 0.0, lit));
 """
 
