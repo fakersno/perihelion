@@ -18,6 +18,23 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 > **边界说明**：本仓库**不是大模型项目**，不包含 LLM 训练、推理或 Agent 框架代码。下文“与大模型 / AI 的关系”
 > 说明的是它作为 LLM / 多模态 Agent **工具与数据源**的定位，以及尚未实现的后续方向。
 
+## 星球表现
+
+以下截图是管线构建的 Cinnabar、Hush、Mercury 在 Unreal Engine 5.8 中的实时渲染（1600×900，通过 `PerihelionCapture` 的自由相机批量拍摄）。
+
+<table>
+<tr>
+<td width="33%" align="center"><img src="media/cinnabar_orbit.jpg" width="100%" alt="Cinnabar from orbit"><br><sub><b>Cinnabar · 轨道视角</b> — 干涸峡谷世界与赭色尘霾大气</sub></td>
+<td width="33%" align="center"><img src="media/hush_orbit.jpg" width="100%" alt="Hush from orbit"><br><sub><b>Hush · 轨道视角</b> — 无大气卫星、环形山与晨昏线</sub></td>
+<td width="33%" align="center"><img src="media/mercury_terminator.jpg" width="100%" alt="Mercury terminator"><br><sub><b>Mercury · 晨昏线</b> — 密集撞击坑与挤压脊</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="media/cinnabar_canyon.jpg" width="100%" alt="Cinnabar canyon horizon"><br><sub><b>Cinnabar · 低空峡谷</b> — 逆光下的峡谷边缘与尘霾地平线</sub></td>
+<td align="center"><img src="media/hush_craters.jpg" width="100%" alt="Hush craters"><br><sub><b>Hush · 环形山近景</b> — 低角度光照下的撞击坑细节</sub></td>
+<td align="center"><img src="media/mercury_basin.jpg" width="100%" alt="Mercury basin"><br><sub><b>Mercury · 撞击盆地</b> — Caloris 盆地边缘的斜视特写</sub></td>
+</tr>
+</table>
+
 ## 与大模型 / AI 的关系（定位与边界）
 
 以下表格说明这条 PCG 管线**可以如何**与 LLM / 多模态 Agent 结合，而不是声称已经实现了这些能力：
