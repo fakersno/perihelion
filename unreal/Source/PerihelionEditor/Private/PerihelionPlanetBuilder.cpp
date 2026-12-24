@@ -7,6 +7,7 @@
 #include "Engine/TextureCube.h"
 #include "Frame/PerihelionBodyDefinition.h"
 #include "Frame/PerihelionHeightField.h"
+#include "Materials/MaterialInterface.h"
 #include "MeshDescription.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -210,6 +211,111 @@ namespace
 			Mesh.Triangles.Add(FIntVector(A, D, C));
 		}
 	}
+}
+
+UStaticMesh* UPerihelionPlanetBuilder::BuildSpecimen(const FString& PackageFolder, const FString& Name,
+	const TArray<FVector>& Points, const TArray<FLinearColor>& Colors, const TArray<int32>& Indices, float Smoothing)
+{
+	if (Points.Num() != Colors.Num() || Indices.IsEmpty() || Indices.Num() % 3 != 0)
+	{
+		return nullptr;
+	}
+	FBuiltMesh Built;
+	TArray<FVector3f> Neighbours;
+	Neighbours.SetNumZeroed(Points.Num());
+	Built.Vertices.Reserve(Indices.Num());
+	Built.Triangles.Reserve(Indices.Num() / 3);
+	for (int32 I = 0; I < Indices.Num(); I += 3)
+	{
+		const int32 A = Indices[I], B = Indices[I + 1], C = Indices[I + 2];
+		if (!Points.IsValidIndex(A) || !Points.IsValidIndex(B) || !Points.IsValidIndex(C))
+		{
+			return nullptr;
+		}
+		const FVector Normal = FVector::CrossProduct(Points[B] - Points[A], Points[C] - Points[A]).GetSafeNormal();
+		if (Normal.IsNearlyZero() || Normal.ContainsNaN())
+		{
+			return nullptr;
+		}
+		// Split the corners for flat normals. Use a local projection for a valid tangent frame.
+		const FVector U = FVector::CrossProduct(Normal, FMath::Abs(Normal.Z) < .9 ? FVector::UpVector : FVector::RightVector).GetSafeNormal();
+		const FVector V = FVector::CrossProduct(Normal, U);
+		for (const int32 Index : {A, B, C})
+		{
+			const FVector P = Points[Index];
+			const FLinearColor Tint = Colors[Index];
+			FSurfaceVertex& Vertex = Built.Vertices.AddDefaulted_GetRef();
+			Vertex.Position = FVector3f(P * 100.);
+			Vertex.Normal = FVector3f(Normal);
+			Neighbours[Index] += Vertex.Normal;
+			Vertex.Color = FVector4f(Tint.R, Tint.G, Tint.B, Tint.A);
+			Vertex.UV = FVector2f(FVector::DotProduct(P, U), FVector::DotProduct(P, V));
+		}
+		Built.Triangles.Emplace(I, I + 2, I + 1);
+	}
+	// Crystals retain hard edges. Round off the ridges of leaves and weathered stone.
+	if (Smoothing > 0.f)
+	{
+		for (int32 I = 0; I < Indices.Num(); ++I)
+		{
+			FVector3f& N = Built.Vertices[I].Normal;
+			const FVector3f Average = Neighbours[Indices[I]].GetSafeNormal();
+			if (FVector3f::DotProduct(N, Average) > 0.f)
+			{
+				N = FMath::Lerp(N, Average, FMath::Min(Smoothing, 1.f)).GetSafeNormal();
+			}
+		}
+	}
+	UStaticMesh* Mesh = PrepareStaticMesh(PackageFolder, Name, ToMeshDescription(Built), true, false);
+	return BuildAndSave({Mesh}) ? Mesh : nullptr;
+}
+
+int32 UPerihelionPlanetBuilder::PlantSpecimens(UPerihelionBodyDefinition* Definition, UStaticMesh* Mesh, UMaterialInterface* Material,
+	const TArray<FVector>& Directions, int32 Seed, float MaxSlopeDeg, bool bFixed)
+{
+	if (!Definition || !Mesh || !Material || Definition->bGasGiant)
+	{
+		return 0;
+	}
+	const auto& Terrain = Definition->Terrain;
+	const double MinUp = FMath::Cos(FMath::DegreesToRadians(MaxSlopeDeg));
+	FRandomStream Random(Seed);
+	FPerihelionScatterBatch Batch;
+	Batch.Mesh = Mesh;
+	Batch.Material = Material;
+	Batch.CullDistanceM = bFixed ? 0.f : static_cast<float>(Definition->RadiusM * 1.6);
+	for (const FVector& Sample : Directions)
+	{
+		const FVector Dir = Sample.GetSafeNormal();
+		if (Dir.IsNearlyZero() || Dir.ContainsNaN())
+		{
+			continue;
+		}
+		const double Altitude = FPerihelionTerrain::HeightM(Terrain, Definition->RadiusM, Dir);
+		if (!bFixed && ((Terrain.bContinents && Altitude < 2.) || FPerihelionTerrain::Ice(Terrain, Dir) > .7
+			|| FVector::DotProduct(FPerihelionTerrain::Normal(Terrain, Definition->RadiusM, Dir), Dir) < MinUp))
+		{
+			continue;
+		}
+		const FVector East = FVector::CrossProduct(FMath::Abs(Dir.Z) > .99 ? FVector::ForwardVector : FVector::UpVector, Dir);
+		FQuat Rotation = FRotationMatrix::MakeFromZX(Dir, East).ToQuat();
+		FVector Scale = FVector::OneVector;
+		if (!bFixed)
+		{
+			Rotation *= FQuat(FVector::UpVector, Random.FRand() * UE_TWO_PI);
+			Scale *= Random.FRandRange(.48f, 1.26f);
+			Scale.Z *= Random.FRandRange(.78f, 1.25f);
+		}
+		Batch.Instances.Emplace(Rotation, Dir * ((Definition->RadiusM + Altitude) * 100.), Scale);
+	}
+	const int32 Count = Batch.Instances.Num();
+	if (Count)
+	{
+		Definition->Modify();
+		Definition->Scatter.Add(MoveTemp(Batch));
+		Definition->MarkPackageDirty();
+	}
+	return Count;
 }
 
 bool UPerihelionPlanetBuilder::BuildTerrain(UPerihelionBodyDefinition* Definition, const FString& PackageFolder)

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "id": "orison",
+  "name": "琥珀颂",
+  "brief": "深海蓝与蛋白石色的气流包围一道铜红风眼，细碎的香槟金光环在云顶投下暗带。",
+  "seed": 514,
+  "radius_m": 18200,
+  "air": 0.73,
+  "palette": {
+    "low": "#0d214a",
+    "high": "#4cb3bb",
+    "ice": "#fff0cf",
+    "accent": "#eb5c32",
+    "sky": "#92e8ff"
+  },
+  "gas": {
+    "bands": 11,
+    "turbulence": 0.86,
+    "storm": 0.97
+  },
+  "ring": {
+    "inner": 1.26,
+    "outer": 2.23,
+    "gap": 0.67,
+    "color": "#f1bf83",
+    "opacity": 0.92
+  }
+}

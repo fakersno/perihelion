@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "id": "brine",
+  "name": "珊瑚王冠",
+  "brief": "翡翠色潟湖被断续的象牙石岛环抱，外围留出大片深靛海面，露出潮线与礁盘。",
+  "seed": 241,
+  "radius_m": 5200,
+  "sea_fraction": 0.78,
+  "terrain": {
+    "frequency": 2.55,
+    "relief": 0.024,
+    "ridges": 0.62,
+    "terraces": 0.34,
+    "warp": 0.56,
+    "frost": 0.14
+  },
+  "landmarks": [
+    {
+      "kind": "crown",
+      "direction": [
+        1,
+        -0.15,
+        0.24
+      ],
+      "radius_deg": 39,
+      "strength": 1.34,
+      "rotation_deg": 23
+    },
+    {
+      "kind": "crown",
+      "direction": [
+        0.66,
+        0.89,
+        -0.38
+      ],
+      "radius_deg": 16,
+      "strength": 0.95,
+      "rotation_deg": 32
+    },
+    {
+      "kind": "caldera",
+      "direction": [
+        -1,
+        0.4,
+        0.5
+      ],
+      "radius_deg": 43,
+      "strength": 1.1,
+      "rotation_deg": 0
+    }
+  ],
+  "palette": {
+    "low": "#997040",
+    "high": "#efe1aa",
+    "accent": "#3ae3be",
+    "ice": "#ffeabc",
+    "sea": "#092450",
+    "sky": "#69bcff"
+  },
+  "glow": 0.02,
+  "air": 0.46,
+  "clouds": 0.25
+}

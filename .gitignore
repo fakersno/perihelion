@@ -6,6 +6,8 @@
 /unreal/Tools/*
 !/unreal/Tools/terrain/
 !/unreal/Tools/terrain/**
+!/unreal/Tools/planet_lab/
+!/unreal/Tools/planet_lab/**
 !/unreal/Tools/build_slice.py
 !/unreal/Tools/build_solar.py
 !/unreal/Tools/build_nacre.py

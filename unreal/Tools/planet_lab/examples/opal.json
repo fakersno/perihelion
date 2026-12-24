@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "id": "opal",
+  "name": "暮晶林",
+  "brief": "银蓝窄环下的紫黑霜原，冰蓝晶簇从粉紫色断层长出，尖端在背光处映出冷光。",
+  "seed": 631,
+  "radius_m": 5600,
+  "sea_fraction": 0,
+  "terrain": {
+    "frequency": 1.88,
+    "relief": 0.029,
+    "ridges": 0.35,
+    "terraces": 0.29,
+    "warp": 0.4,
+    "frost": 0.66
+  },
+  "landmarks": [
+    {
+      "kind": "rift",
+      "direction": [
+        1,
+        -0.26,
+        0.19
+      ],
+      "radius_deg": 43,
+      "strength": 0.62,
+      "rotation_deg": -20
+    },
+    {
+      "kind": "caldera",
+      "direction": [
+        -0.65,
+        0.52,
+        0.38
+      ],
+      "radius_deg": 35,
+      "strength": 0.86,
+      "rotation_deg": 0
+    },
+    {
+      "kind": "crown",
+      "direction": [
+        0.41,
+        0.73,
+        -0.6
+      ],
+      "radius_deg": 23,
+      "strength": 0.87,
+      "rotation_deg": 3
+    }
+  ],
+  "palette": {
+    "low": "#170f35",
+    "high": "#986198",
+    "accent": "#eb77d0",
+    "ice": "#e7f4ff",
+    "sea": "#221748",
+    "sky": "#819eff"
+  },
+  "glow": 0.17,
+  "air": 0.38,
+  "clouds": 0,
+  "habitat": {
+    "direction": [
+      1,
+      -0.26,
+      0.19
+    ],
+    "radius_deg": 21,
+    "species": [
+      {
+        "kind": "prism",
+        "height_m": 126,
+        "count": 405,
+        "root": "#140f48",
+        "tip": "#48e9ff",
+        "glow": 0.43
+      },
+      {
+        "kind": "prism",
+        "height_m": 45,
+        "count": 1040,
+        "root": "#3a1455",
+        "tip": "#ffaadd",
+        "glow": 0.24
+      }
+    ]
+  },
+  "ring": {
+    "inner": 1.43,
+    "outer": 1.86,
+    "gap": 0.31,
+    "color": "#abb6f4",
+    "opacity": 0.69
+  }
+}

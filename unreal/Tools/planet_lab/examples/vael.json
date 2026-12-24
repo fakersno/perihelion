@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "id": "vael",
+  "name": "绯伞泽",
+  "brief": "青苔山脊环抱浅海沼泽，朱红伞冠覆盖林下青绿蕨丛，孢子与中脉发出微光。",
+  "seed": 886,
+  "radius_m": 5100,
+  "sea_fraction": 0.39,
+  "terrain": {
+    "frequency": 2.24,
+    "relief": 0.023,
+    "ridges": 0.48,
+    "terraces": 0.21,
+    "warp": 0.72,
+    "frost": 0.33
+  },
+  "landmarks": [
+    {
+      "kind": "mesa",
+      "direction": [
+        1,
+        0.04,
+        0.12
+      ],
+      "radius_deg": 25,
+      "strength": 0.72,
+      "rotation_deg": 12
+    },
+    {
+      "kind": "crown",
+      "direction": [
+        0.45,
+        0.8,
+        -0.15
+      ],
+      "radius_deg": 24,
+      "strength": 0.78,
+      "rotation_deg": 15
+    },
+    {
+      "kind": "rift",
+      "direction": [
+        -1,
+        0.12,
+        0.4
+      ],
+      "radius_deg": 39,
+      "strength": 0.54,
+      "rotation_deg": 15
+    }
+  ],
+  "palette": {
+    "low": "#0f4638",
+    "high": "#93b14d",
+    "accent": "#46c9af",
+    "ice": "#fff097",
+    "sea": "#032735",
+    "sky": "#9eceee"
+  },
+  "glow": 0.02,
+  "air": 0.53,
+  "clouds": 0.21,
+  "habitat": {
+    "direction": [
+      1,
+      0.04,
+      0.12
+    ],
+    "radius_deg": 15,
+    "species": [
+      {
+        "kind": "canopy",
+        "height_m": 74,
+        "count": 1120,
+        "root": "#431623",
+        "tip": "#ff6241",
+        "glow": 0.22
+      },
+      {
+        "kind": "frond",
+        "height_m": 26,
+        "count": 4400,
+        "root": "#063137",
+        "tip": "#5ff4ac",
+        "glow": 0.43
+      },
+      {
+        "kind": "canopy",
+        "height_m": 23,
+        "count": 1100,
+        "root": "#582951",
+        "tip": "#ffbc52",
+        "glow": 0.22
+      }
+    ]
+  }
+}

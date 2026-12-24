@@ -15,8 +15,31 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 > （`unreal/Source/` 下的 `Perihelion` / `PerihelionEditor` / `PerihelionShaders` 模块、`unreal/Shaders/`、
 > `unreal/Config/`、`unreal/Perihelion.uproject`）。Unreal 工程中的 Content 资产、第三方插件与引擎二进制不包含在仓库中。
 >
-> **边界说明**：本仓库**不是大模型项目**，不包含 LLM 训练、推理或 Agent 框架代码。下文“与大模型 / AI 的关系”
-> 说明的是它作为 LLM / 多模态 Agent **工具与数据源**的定位，以及尚未实现的后续方向。
+> **AI 设计入口**　[Planet Lab 使用说明](docs/PLANET_LAB_ZH.md) · [Codex 美术指导技能](.agents/skills/planet-art-director/SKILL.md) · [八份星球配方](unreal/Tools/planet_lab/examples/)
+>
+> 由当前对话里的多模态 AI 负责理解描述、看图选稿和修改设计。生成器在本地校验 JSON、烘焙地形、生成预览并可调用 UE 拍摄。仓库不含模型权重、推理服务或训练代码。
+
+## Planet Lab · AI 设计的四个世界
+
+这四张图来自 UE 5.8 独立关卡的游戏画面，分辨率为 1440 × 1080。点击图片可查看原图，点击星球名称可查看生成配方。
+
+| [琥珀颂 · Orison](unreal/Tools/planet_lab/examples/orison.json) | [暮晶林 · Opal](unreal/Tools/planet_lab/examples/opal.json) |
+| --- | --- |
+| [![琥珀颂的风眼与金色行星环](media/lab_orison.png)](media/lab_orison.png) | [![暮晶林的蓝紫晶簇](media/lab_opal.png)](media/lab_opal.png) |
+| **种子 514**　赤铜色风眼卷起青蓝云带。金色行星环的明暗随光照方向变化。 | **种子 631**　银蓝色窄环下，冰蓝与粉紫两种晶簇沿断层成林。 |
+| [赤岩天门 · Solace](unreal/Tools/planet_lab/examples/solace.json) | [绯伞泽 · Vael](unreal/Tools/planet_lab/examples/vael.json) |
+| [![赤岩天门的沉积岩拱桥](media/lab_solace.png)](media/lab_solace.png) | [![绯伞泽的伞菌与发光蕨丛](media/lab_vael.png)](media/lab_vael.png) |
+| **种子 140**　一座跨度约 1.26 公里的岩拱横跨峡谷。石桥用独立网格保留桥洞与悬挑。 | **种子 886**　高低两层伞菌与林下蕨丛共享生境，根据空间、海拔、坡度和霜盖筛选落点。 |
+
+在 `unreal/` 目录运行以下命令。前两条只需 Python 和仓库根目录的依赖，最后一条需要完成本地 UE 工程构建并备齐基础资产。
+
+```powershell
+python Tools/planet_lab schema
+python Tools/planet_lab draft Tools/planet_lab/examples/orison.json --count 3
+python Tools/planet_lab build Tools/planet_lab/examples/vael.json --size 512 --capture
+```
+
+每个候选都带有可重放的 JSON 配方。气态星直接生成动态云顶，岩石星烘焙高度场。选定设计后可在独立的 Lab 关卡里检查轨道、晨昏线和地标近景。原有 System 保持独立。
 
 ## 星球表现
 
@@ -47,7 +70,7 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 
 ## 与大模型 / AI 的关系（定位与边界）
 
-以下表格说明这条 PCG 管线**可以如何**与 LLM / 多模态 Agent 结合，而不是声称已经实现了这些能力：
+Planet Lab 已提供结构化设计与迭代入口。在 `unreal/` 目录运行 `python Tools/planet_lab draft Tools/planet_lab/examples/brine.json --count 3` 即可查看同一美术方向下的三种地貌。下面列出基础能力及其可扩展方向。
 
 | 视角 | 本项目的已有实现 | 与 LLM / 大模型的可结合方式 |
 |---|---|---|
@@ -58,16 +81,9 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 | **工具化接口** | 管线脚本是确定性 CLI / Python 模块，可重复执行 | 可被 LLM Planner 通过工具调用编排：生成世界规格 → 调用生成器 → 读取预览与指标 → 修正参数 |
 | **配对数据生成** | 可批量生成（世界参数、高度场、掩码、渲染预览）配对数据 | 可作为多模态模型空间推理、物理一致性评测的数据来源（需额外搭建训练/评测流程） |
 
-### 与大模型结合的方向（Roadmap）
+### 后续研究方向
 
-以下为基于现有管线可延伸的研究方向，**属于规划/设想，尚未在本仓库实现**：
-
-- **自然语言 → 世界规格**：由 LLM 把“类地行星 / 火星风格荒漠 / 多山群岛世界”翻译成结构化的
-  `world spec`（尺寸、地质特征、气候、海平面、seed），再交给确定性管线生成。
-- **LLM Planner + Tool Use**：把 `terrain/` 与 `build_*.py` 包装成 Agent 工具集，让大模型自动拆解并执行
-  离线烘焙、预览、取景、编辑器构建等步骤。
-- **VLM Critic 闭环**：利用 `preview.py` 的离线渲染图和 `.ephf` / `.npz` 指标，让多模态模型评价地形，
-  并把评价反馈给参数搜索或 LLM。
+- **自动评审**　通过外部模型服务批量评估候选、排序并进行多轮搜索。当前由有视觉能力的 Agent 查看图片后决定是否调整配方。
 - **程序化数据生成与评测**：把管线作为数据引擎，批量产出带真值标签（高度、坡度、流域、气候掩码）的星球数据，
   用于大模型世界模型一致性、空间推理与可控内容生成研究。
 
@@ -258,7 +274,7 @@ UnrealEditor-Cmd.exe Perihelion.uproject -Unattended -NullRHI -NoSound -NoSplash
 - Unreal 工程中的 Content 资产（导入的扫描贴图、网格、音频、生成的地形分块与关卡）；这些由管线脚本重新生成
 - 第三方插件（DLSS / VoxelWorlds / StreamlineNGX）与引擎二进制、打包产物
 - 生成的中间数据：`unreal/SourceAssets/`、`unreal/Saved/`、`unreal/Intermediate/` 等
-- LLM 训练 / 推理代码（大模型相关部分为接口设计与研究路线，见上文 Roadmap）
+- LLM 训练与推理服务
 
 材质使用的表面扫描来自 [Poly Haven](https://polyhaven.com)（CC0），由 `fetch_polyhaven*.py` 重新下载。
 

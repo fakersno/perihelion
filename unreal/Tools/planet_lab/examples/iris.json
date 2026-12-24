@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "id": "iris",
+  "name": "紫晶风眼",
+  "brief": "薰衣草色的螺旋山链卷向深紫色风眼，极地是偏冷的白霜，细碎的青色矿脉沿三条旋臂延伸。",
+  "seed": 712,
+  "radius_m": 6400,
+  "sea_fraction": 0,
+  "terrain": {
+    "frequency": 1.55,
+    "relief": 0.043,
+    "ridges": 0.72,
+    "terraces": 0.14,
+    "warp": 0.48,
+    "frost": 0.85
+  },
+  "landmarks": [
+    {
+      "kind": "vortex",
+      "direction": [
+        1,
+        0.07,
+        0.21
+      ],
+      "radius_deg": 57,
+      "strength": 1.27,
+      "rotation_deg": 12
+    },
+    {
+      "kind": "rift",
+      "direction": [
+        -0.51,
+        -0.9,
+        0.2
+      ],
+      "radius_deg": 27,
+      "strength": 0.83,
+      "rotation_deg": -36
+    },
+    {
+      "kind": "vortex",
+      "direction": [
+        -0.95,
+        0.5,
+        -0.4
+      ],
+      "radius_deg": 32,
+      "strength": 1.15,
+      "rotation_deg": -45
+    }
+  ],
+  "palette": {
+    "low": "#251242",
+    "high": "#af80c6",
+    "accent": "#57ecd9",
+    "ice": "#d5ecff",
+    "sea": "#184590",
+    "sky": "#8568f4"
+  },
+  "glow": 0.17,
+  "air": 0.32,
+  "clouds": 0
+}

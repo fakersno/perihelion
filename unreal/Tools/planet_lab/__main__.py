@@ -1,0 +1,104 @@
+"""python Tools/planet_lab --help (run outside Unreal)."""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parents[1]
+sys.path[:0] = [str(HERE.parent), str(HERE.parent / "terrain")]
+from planet_lab.recipe import SCHEMA, key, map_path, read, validate
+
+
+def merge(original, patch):
+    """Partial edits keep unmentioned fields. Arrays are replaced as a whole."""
+    if isinstance(original, dict) and isinstance(patch, dict):
+        return {**original, **{k: merge(original.get(k), v) for k, v in patch.items()}}
+    return patch
+
+
+def write(path, value):
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def draft(recipe, size, root):
+    from planet_lab.geology import generate, encode
+    from planet_lab.preview import render
+    if "gas" in recipe:
+        # UE's smooth cloud-top sphere is independent of the solid terrain bake.
+        size, data, fields = 256, b"", {}
+        metrics = {"bands": recipe["gas"]["bands"], "warnings": []}
+    else:
+        fields, metrics = generate(recipe, size)
+        data = encode(fields)
+    label = key(recipe, data)
+    folder = root / label
+    folder.mkdir(parents=True, exist_ok=True)
+    write(folder / "recipe.json", recipe)
+    if data:
+        (folder / "terrain.ephf").write_bytes(data)
+    render(recipe, fields, folder / "study.png")
+    record = {"key": label, "resolution": size, "folder": str(folder), "metrics": metrics,
+              "recipe": str(folder / "recipe.json"), "study": str(folder / "study.png")}
+    write(folder / "draft.json", record)
+    return record
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    cmds = parser.add_subparsers(dest="action", required=True)
+    cmds.add_parser("schema", help="emit the AI authoring JSON schema")
+    review = cmds.add_parser("gallery", help="compare saved candidates in a local HTML page")
+    review.add_argument("keys", nargs="+", help="candidate keys from draft or build")
+    review.add_argument("--out", type=Path, default=PROJECT / "Saved/PlanetLab")
+    for action in ("validate", "draft", "build"):
+        sub = cmds.add_parser(action)
+        sub.add_argument("recipes", nargs="+", type=Path)
+        sub.add_argument("--patch", type=Path, help="JSON object of revisions, arrays replaced in full")
+        if action != "validate":
+            sub.add_argument("--size", type=int, choices=(128, 256, 512, 1024), default=256)
+            sub.add_argument("--out", type=Path, default=PROJECT / "Saved/PlanetLab")
+        if action == "draft":
+            sub.add_argument("--count", type=int, choices=range(1, 13), default=1, help="consecutive seeds per design")
+        if action == "build":
+            sub.add_argument("--editor", type=Path, default=PROJECT.parents[1] / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe")
+            sub.add_argument("--capture", action="store_true", help="render orbit, dusk and detail in game")
+    args = parser.parse_args()
+    if args.action == "schema":
+        print(json.dumps(SCHEMA, indent=2))
+        return
+    if args.action == "gallery":
+        from planet_lab.gallery import gallery
+        print(json.dumps({"gallery": str(gallery(args.out.resolve(), args.keys))}))
+        return
+    patch = read(args.patch) if args.patch else {}
+    if not isinstance(patch, dict):
+        raise ValueError("patch must be an object")
+    designs = []
+    for path in args.recipes:
+        design = validate(merge(read(path), patch))
+        for i in range(getattr(args, "count", 1)):
+            designs.append(validate({**design, "seed": (design["seed"] + i) % 2147483648}))
+    for recipe in designs:
+        if args.action == "validate":
+            print(json.dumps({"valid": True, "id": recipe["id"]}))
+            continue
+        record = draft(recipe, args.size, args.out.resolve())
+        if args.action == "build":
+            from planet_lab.capture import SHOTS, run_editor
+            folder = Path(record["folder"])
+            level = map_path(record["key"])
+            run_editor(args.editor, folder, level, recipe, capture=args.capture)
+            record["map"] = level
+            if args.capture:
+                record["shots"] = {k: str(folder / f"{k}.png") for k in SHOTS}
+            write(folder / "build.json", record)
+        print(json.dumps(record, allow_nan=False), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        sys.exit(1)

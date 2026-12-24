@@ -1966,7 +1966,8 @@ def connect_ocean_lighting(material, local_pos, distance, scatter, body):
     connect(scattering, "", body, "ScatteringCoefficients")
 
 
-def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
+def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0, *,
+                        folder=None, waves=None, collection=None):
     """depth_map: the world's baked sea-depth cube texture (PerihelionPlanetBuilder.build_depth_map).
 
     variant: "sea", the whole sphere (M_Ocean: the sea as it was before the near sea, and as it still is with
@@ -1975,8 +1976,11 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
     water with OCEAN_CODE, so where the near sea gives way to the far one they are the same water.
     """
     name = {"sea": "M_Ocean", "far": "M_OceanFar", "near": "M_OceanNear"}[variant] + suffix
-    path = f"{ROOT}/Materials/{name}"
-    waves = water_maps()
+    # Isolated preview builds use their own output folder and read-only wave assets.
+    folder = folder or f"{ROOT}/Materials"
+    path = f"{folder}/{name}"
+    if waves is None:
+        waves = water_maps()
     sea = sea_bands()
     code = near_ocean_code(sea) if variant == "near" else ocean_code()
     if suffix == "_Alabaster":
@@ -1988,6 +1992,8 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
                          depth_map.get_path_name(), waves, SEA_CASCADES, SEA_GAINS)
     if suffix:
         stamp = stamp_of(stamp, radius_m, suffix)
+    if collection is not None:
+        stamp = stamp_of(stamp, collection, radius_m)
     kept = unchanged(path, stamp)
     if kept:
         return kept
@@ -1995,7 +2001,7 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
     # Water output node behind, and a second one stops the material compiling.
     if ASSETS.does_asset_exist(path) and not ASSETS.delete_asset(path):
         raise RuntimeError(f"{name}: the old material could not be removed")
-    material = TOOLS.create_asset(name, f"{ROOT}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    material = TOOLS.create_asset(name, folder, unreal.Material, unreal.MaterialFactoryNew())
     if not material:
         raise RuntimeError(f"{name}: the material could not be created")
     material.set_editor_property("tangent_space_normal", False)
@@ -2052,7 +2058,7 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
         node.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
         wave_nodes[key] = node
     sky_state = expr(unreal.MaterialExpressionCollectionParameter)
-    sky_state.set_editor_property("collection", world_parameters(suffix))
+    sky_state.set_editor_property("collection", collection if collection is not None else world_parameters(suffix))
     sky_state.set_editor_property("parameter_name", "SkyState")
     sources = [
         ("P", local_pos), ("Dist", distance), ("Time", expr(unreal.MaterialExpressionTime)),
@@ -2533,11 +2539,16 @@ def sea_grid_mesh():
 def dress_sea(body, depth_map, suffix=""):
     """Gives a world with a sea its near sea: the grid and its material, the far sea's material with the
     hole, and the cascades' numbers (UPerihelionSeaSurfaceComponent, UPerihelionOceanSim)."""
-    sea = sea_bands()
     body.set_editor_property("sea_grid_mesh", sea_grid_mesh())
     radius = body.get_editor_property("radius_m")
     body.set_editor_property("sea_grid_material", make_ocean_material(depth_map, "near", suffix, radius))
     body.set_editor_property("ocean_far_material", make_ocean_material(depth_map, "far", suffix, radius))
+    configure_sea_bands(body)
+
+
+def configure_sea_bands(body):
+    """Keep wave geometry, charts and the shader's cascades in sync."""
+    sea = sea_bands()
     body.set_editor_property("sea_grid_rings", SEA_GRID["rings"])
     body.set_editor_property("sea_grid_half_cells", SEA_GRID["half_cells"])
     body.set_editor_property("sea_grid_spacing_m", SEA_GRID["spacing_m"])

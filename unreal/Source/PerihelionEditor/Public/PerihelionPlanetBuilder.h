@@ -9,6 +9,7 @@ class UTexture2DArray;
 
 class UPerihelionBodyDefinition;
 class UStaticMesh;
+class UMaterialInterface;
 
 /** How one kind of thing (boulders, firs, dead wood...) is spread over a planet. */
 USTRUCT(BlueprintType)
@@ -74,6 +75,16 @@ public:
 	/** Also usable on an already baked body without rebuilding its terrain or collision. */
 	UFUNCTION(BlueprintCallable, Category = "Perihelion")
 	static bool BuildOrbitalTerrain(UPerihelionBodyDefinition* Definition, const FString& PackageFolder);
+
+	/** Bake an indexed model. Input is in metres, wound counterclockwise from outside. */
+	UFUNCTION(BlueprintCallable, Category = "Perihelion")
+	static UStaticMesh* BuildSpecimen(const FString& PackageFolder, const FString& Name,
+		const TArray<FVector>& Points, const TArray<FLinearColor>& Colors, const TArray<int32>& Indices, float Smoothing);
+
+	/** Append one instance batch. Fixed landmarks face north. Colonies follow dry, unfrozen ground. */
+	UFUNCTION(BlueprintCallable, Category = "Perihelion")
+	static int32 PlantSpecimens(UPerihelionBodyDefinition* Definition, UStaticMesh* Mesh, UMaterialInterface* Material,
+		const TArray<FVector>& Directions, int32 Seed, float MaxSlopeDeg, bool bFixed);
 
 	/**
 	 * Places sparse things (rocks, trees, dead wood) over the whole body by rule and stores the

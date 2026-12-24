@@ -1,0 +1,157 @@
+"""The portable contract. Shared by the external CLI and Unreal's stdlib-only Python."""
+import hashlib
+import json
+import math
+import re
+
+
+def obj(**properties):
+    return dict(type="object", additionalProperties=False, required=list(properties), properties=properties)
+
+
+def number(lo=0, hi=1, kind="number"):
+    return dict(type=kind, minimum=lo, maximum=hi)
+
+
+def array(items, lo, hi):
+    return dict(type="array", items=items, minItems=lo, maxItems=hi)
+
+
+SCHEMA = obj(
+    version=dict(type="integer", enum=[1]),
+    id=dict(type="string", pattern="^[a-z][a-z0-9_]{1,23}$"),
+    name=dict(type="string", minLength=1, maxLength=48),
+    brief=dict(type="string", minLength=1, maxLength=500),
+    seed=number(0, 2147483647, "integer"),
+    radius_m=number(3500, 8500),
+    sea_fraction=number(0, 0.95),
+    terrain=obj(
+        frequency=number(0.8, 8), relief=number(0.012, 0.12), ridges=number(),
+        terraces=number(), warp=number(), frost=number(),
+    ),
+    landmarks=array(obj(
+        kind=dict(type="string", enum=["caldera", "rift", "crown", "vortex", "mesa"]),
+        direction=array(number(-1, 1), 3, 3),
+        radius_deg=number(5, 75), strength=number(0.1, 2), rotation_deg=number(-360, 360),
+    ), 1, 12),
+    palette=obj(**{k: dict(type="string", pattern="^#[a-fA-F0-9]{6}$")
+                   for k in ("low", "high", "accent", "ice", "sea", "sky")}),
+    glow=number(), air=number(), clouds=number(0, 0.8),
+)
+SCHEMA["properties"]["landmarks"]["description"] = (
+    "First landmark is the detail camera target. Unit direction, +Z north, +X faces the orbit camera, "
+    "sun at (0.796,0.605,0). Radius is angular. Rotate a rift to set its bearing.")
+SCHEMA["properties"]["landmarks"]["items"]["properties"]["accent_width"] = dict(
+    number(.3, 2), default=1, description="Width of the mineral trace, independent of the landform.")
+SCHEMA["properties"]["terrain"]["description"] = (
+    "Frequency controls continent count. Relief is a fraction of radius. Warp bends geology. "
+    "Ridges, terraces and frost control mountains, strata and bright polar deposits.")
+SCHEMA["properties"]["palette"]["description"] = "sRGB hex. Accent traces the geology and shallow water."
+SCHEMA["properties"]["brief"]["description"] = "Visual intent and success criteria for the viewing agent."
+SCHEMA["properties"]["clouds"]["description"] = "Coverage. Requires air > 0. Zero disables clouds."
+
+# Version 1 rocky worlds keep their original required keys. Gas giants have no
+# solid terrain or sea level. Sharing the same namespace would allow dead controls.
+ROCKY = SCHEMA
+COMMON = ROCKY["properties"]
+COLOR = dict(type="string", pattern="^#[a-fA-F0-9]{6}$")
+DIRECTION = array(number(-1, 1), 3, 3)
+GAS = obj(**{k: COMMON[k] for k in ("version", "id", "name", "brief", "seed", "air")},
+          radius_m=number(8000, 32000),
+          palette=obj(**{k: COLOR for k in ("low", "high", "ice", "accent", "sky")}),
+          gas=obj(bands=number(5, 32, "integer"), turbulence=number(), storm=number()))
+RING = obj(inner=number(1.12, 1.65), outer=number(1.7, 2.42),
+           gap=number(.1, .9), color=COLOR, opacity=number(.2, 1))
+RING["description"] = "Radii in planet radii. Gap as a fraction from the inner to the outer edge."
+GAS["properties"]["ring"] = RING
+COMMON["ring"] = RING
+COMMON["arch"] = obj(direction=DIRECTION, span_m=number(160, 1900), height_m=number(90, 1250),
+                     stone=COLOR, vein=COLOR)
+COMMON["habitat"] = obj(direction=DIRECTION, radius_deg=number(2, 80), species=array(obj(
+    kind=dict(type="string", enum=["prism", "canopy", "frond"]),
+    height_m=number(3, 250), count=number(1, 6000, "integer"), root=COLOR, tip=COLOR, glow=number()), 1, 5))
+COMMON["habitat"]["description"] = (
+    "Clustered planting attempts around a local direction. Sea, frost and steep slopes reject growth.")
+SCHEMA = {"oneOf": [ROCKY, GAS]}
+
+
+def _check(spec, value, path):
+    kind = spec["type"]
+    if kind == "object":
+        if not isinstance(value, dict):
+            raise ValueError(f"{path}: expected object")
+        keys = spec["properties"]
+        for key in sorted((set(spec["required"]) - value.keys()) | (value.keys() - keys.keys())):
+            raise ValueError(f"{path}.{key}: {'missing' if key in keys else 'unknown'} field")
+        for key, item in value.items():
+            _check(keys[key], item, f"{path}.{key}")
+    elif kind == "array":
+        if not isinstance(value, list) or not spec["minItems"] <= len(value) <= spec["maxItems"]:
+            raise ValueError(f"{path}: expected {spec['minItems']}..{spec['maxItems']} elements")
+        for i, item in enumerate(value):
+            _check(spec["items"], item, f"{path}[{i}]")
+    elif kind == "string":
+        if (not isinstance(value, str) or not value.strip() or "\x00" in value
+                or not spec.get("minLength", 0) <= len(value) <= spec.get("maxLength", 500)
+                or ("pattern" in spec and not re.fullmatch(spec["pattern"], value))):
+            raise ValueError(f"{path}: invalid string, expected {spec}")
+        value.encode("utf-8")
+    else:
+        if type(value) not in (int, float) or (kind == "integer" and type(value) is not int):
+            raise ValueError(f"{path}: expected {kind}")
+        if "minimum" in spec and not spec["minimum"] <= value <= spec["maximum"]:
+            raise ValueError(f"{path}: expected {spec['minimum']}..{spec['maximum']}")
+    if "enum" in spec and value not in spec["enum"]:
+        raise ValueError(f"{path}: expected one of {spec['enum']}")
+
+
+def validate(recipe):
+    giant = isinstance(recipe, dict) and "gas" in recipe
+    _check(GAS if giant else ROCKY, recipe, "planet")
+    if giant:
+        return recipe
+    if recipe["clouds"] and not recipe["air"]:
+        raise ValueError("planet.clouds: clouds require air")
+    for k in ("habitat", "arch"):
+        if k in recipe and math.hypot(*recipe[k]["direction"]) < .001:
+            raise ValueError(f"planet.{k}.direction: zero vector")
+    if "arch" in recipe and recipe["arch"]["span_m"] > recipe["radius_m"] * .4:
+        raise ValueError("planet.arch.span_m: must not exceed 40% of planet radius")
+    for i, feature in enumerate(recipe["landmarks"]):
+        if math.hypot(*feature["direction"]) < 0.001:
+            raise ValueError(f"planet.landmarks[{i}].direction: zero vector")
+    return recipe
+
+
+def read(path):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate key: {key}")
+            result[key] = value
+        return result
+    if path.stat().st_size > 65536:
+        raise ValueError("recipe is larger than 64 KiB")
+    return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+
+
+def key(recipe, data):
+    # A new asset namespace for each edit, resolution and terrain payload.
+    canonical = json.dumps(recipe, sort_keys=True, allow_nan=False).encode()
+    version = b"lab3" if "gas" in recipe or "ring" in recipe else b"lab2"
+    if "habitat" in recipe:
+        version = b"lab5"
+    if "arch" in recipe:
+        version = b"lab6"
+    return recipe["id"] + "_" + hashlib.sha256(version + canonical + data).hexdigest()[:12]
+
+
+def map_path(label):
+    return f"/Game/Perihelion/Lab/{label}/Preview"
+
+
+def linear(hex_color):
+    def channel(x):
+        return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+    return tuple(channel(v / 255) for v in bytes.fromhex(hex_color[1:]))

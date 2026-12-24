@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "id": "solace",
+  "name": "赤岩天门",
+  "brief": "赭石与硫黄色的沉积峡谷，巨型天然石桥横跨地表。透过桥洞可见远方台地。",
+  "seed": 140,
+  "radius_m": 6450,
+  "sea_fraction": 0,
+  "terrain": {
+    "frequency": 1.57,
+    "relief": 0.039,
+    "ridges": 0.48,
+    "terraces": 0.82,
+    "warp": 0.37,
+    "frost": 0.17
+  },
+  "landmarks": [
+    {
+      "kind": "rift",
+      "direction": [
+        1,
+        0.02,
+        0.18
+      ],
+      "radius_deg": 53,
+      "strength": 0.52,
+      "rotation_deg": 88
+    },
+    {
+      "kind": "mesa",
+      "direction": [
+        1,
+        0.49,
+        0.54
+      ],
+      "radius_deg": 18,
+      "strength": 1.12,
+      "rotation_deg": -15
+    },
+    {
+      "kind": "mesa",
+      "direction": [
+        1,
+        -0.52,
+        0.4
+      ],
+      "radius_deg": 17,
+      "strength": 0.83,
+      "rotation_deg": 50
+    },
+    {
+      "kind": "caldera",
+      "direction": [
+        -1,
+        -0.32,
+        0.19
+      ],
+      "radius_deg": 32,
+      "strength": 1.04,
+      "rotation_deg": 0
+    }
+  ],
+  "palette": {
+    "low": "#682939",
+    "high": "#efa962",
+    "accent": "#e88d37",
+    "ice": "#ffeea1",
+    "sea": "#4e4658",
+    "sky": "#f0b980"
+  },
+  "glow": 0.022,
+  "air": 0.45,
+  "clouds": 0,
+  "arch": {
+    "direction": [
+      1,
+      0.02,
+      0.18
+    ],
+    "span_m": 1260,
+    "height_m": 743,
+    "stone": "#8a2c28",
+    "vein": "#ffcb7d"
+  }
+}

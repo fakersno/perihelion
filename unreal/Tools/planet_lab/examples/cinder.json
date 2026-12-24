@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "id": "cinder",
+  "name": "熔金裂谷",
+  "brief": "黑曜石台地被一条斜向的金红色熔岩河撕开，北方撞击坑边缘的余烬在夜面仍可辨认。",
+  "seed": 967,
+  "radius_m": 4700,
+  "sea_fraction": 0,
+  "terrain": {
+    "frequency": 2.1,
+    "relief": 0.041,
+    "ridges": 0.42,
+    "terraces": 0.37,
+    "warp": 0.48,
+    "frost": 0.08
+  },
+  "landmarks": [
+    {
+      "kind": "rift",
+      "direction": [
+        1,
+        -0.02,
+        0.15
+      ],
+      "radius_deg": 61,
+      "accent_width": 0.76,
+      "strength": 1.12,
+      "rotation_deg": 27
+    },
+    {
+      "kind": "caldera",
+      "direction": [
+        0.7,
+        -0.64,
+        0.57
+      ],
+      "radius_deg": 18,
+      "accent_width": 0.68,
+      "strength": 0.74,
+      "rotation_deg": 0
+    },
+    {
+      "kind": "caldera",
+      "direction": [
+        -1,
+        -0.52,
+        0.64
+      ],
+      "radius_deg": 31,
+      "strength": 0.91,
+      "rotation_deg": 0
+    },
+    {
+      "kind": "mesa",
+      "direction": [
+        0.65,
+        0.63,
+        -0.36
+      ],
+      "radius_deg": 21,
+      "strength": 0.55,
+      "rotation_deg": 37
+    }
+  ],
+  "palette": {
+    "low": "#171428",
+    "high": "#623134",
+    "accent": "#ff6b19",
+    "ice": "#ffd3a2",
+    "sea": "#480d09",
+    "sky": "#ff8847"
+  },
+  "glow": 0.84,
+  "air": 0.19,
+  "clouds": 0
+}

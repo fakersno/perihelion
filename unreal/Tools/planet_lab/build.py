@@ -1,0 +1,256 @@
+"""UE editor entry point, launched by the external Planet Lab CLI on /Engine/Maps/Entry."""
+import math
+import os
+from pathlib import Path
+import runpy
+import struct
+import sys
+
+import unreal as ue
+
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS))
+from planet_lab.recipe import key, linear, map_path, read, validate
+
+shared = runpy.run_path(str(TOOLS / "build_slice.py"))
+assets, tools, edit = shared["ASSETS"], shared["TOOLS"], shared["EDIT"]
+set_all, connect, output = shared["set_all"], shared["connect"], shared["connect_property"]
+builder = ue.PerihelionPlanetBuilder
+ROOT = "/Game/Perihelion"
+
+# Local xyz in cm. UV0 holds elevation and signed cover. Vertex B/A carry
+# mineral and frost respectively. Fade fine strata before they alias in orbit.
+ROCK = """
+float3 p = P * .01;
+float3 n = normalize(p);
+float w = sin(dot(p, float3(.065,.033,.027))) * 1.7 + sin(dot(p.yzx,float3(.19,-.15,.12))) * .46;
+float band = TerrainUV.x * .52 + w + dot(n, float3(51,-32,19));
+float grit = sin(p.x*.94+w) * sin(p.y*.73-w) * sin(p.z*1.12);
+float grain = grit * (1-smoothstep(.6,3.4,length(fwidth(p))));
+float layers = sin(band) * (1-smoothstep(.7,3.1,fwidth(band)));
+float rock = saturate(TerrainUV.y*.5+.5 + layers*.10 + grain*.06);
+float3 c = lerp(LowTint.rgb, HighTint.rgb, rock);
+c = lerp(c, FrostTint.rgb, FrostMask);
+float ore = saturate(VC3.b * (1 + .26*layers + .21*grain));
+c = lerp(c, OreTint.rgb, ore);
+c *= (1 + .115*layers + .08*grain) * (1 - .36*smoothstep(.06,.48,VC3.r));
+// The palette represents lit sRGB swatches. Keep diffuse reflectance below chalk.
+return float4(c * .33, GlowStrength * ore * ore / max(Exposure, .000001));
+"""
+
+
+def load(path):
+    asset = assets.load_asset(path)
+    if not asset:
+        raise RuntimeError(f"Missing {path}. Build the base Perihelion content first.")
+    return asset
+
+
+def save(asset):
+    if not assets.save_loaded_asset(asset, only_if_is_dirty=False):
+        raise RuntimeError(f"Save failed: {asset.get_path_name()}")
+
+
+def create(folder, name, cls, factory):
+    asset = tools.create_asset(name, folder, cls, factory)
+    if not asset:
+        raise RuntimeError(f"Cannot create {folder}/{name}")
+    return asset
+
+
+def land_parent(recipe):
+    folder = ROOT + "/Lab/Shared"
+    code = ROCK
+    if "arch" in recipe or "habitat" in recipe:
+        from planet_lab.giant import NOISE
+        code = NOISE + code.replace("sin(p.x*.94+w) * sin(p.y*.73-w) * sin(p.z*1.12)",
+                                    "jets.flow(p*.44+w*.2)*2.4")
+    if "ring" in recipe:
+        from planet_lab.giant import ring_attenuation
+        code = code.replace("return float4(c *", ring_attenuation(recipe) + "return float4(c *")
+    name = "M_Lithology_" + shared["stamp_of"]("v1", code)[:10]
+    if assets.does_asset_exist(f"{folder}/{name}"):
+        return load(f"{folder}/{name}")
+    mat = create(folder, name, ue.Material, ue.MaterialFactoryNew())
+
+    def expr(cls, **kwargs):
+        node = edit.create_material_expression(mat, cls)
+        set_all(node, kwargs)
+        return node
+
+    local = expr(ue.MaterialExpressionTransformPosition,
+                 transform_source_type=ue.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD,
+                 transform_type=ue.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL)
+    connect(expr(ue.MaterialExpressionWorldPosition), "", local, "")
+    vc = expr(ue.MaterialExpressionVertexColor)
+    params = {"P": local, "TerrainUV": expr(ue.MaterialExpressionTextureCoordinate), "VC3": vc, "FrostMask": vc,
+              "Exposure": expr(ue.MaterialExpressionEyeAdaptation),
+              "GlowStrength": expr(ue.MaterialExpressionScalarParameter, parameter_name="GlowStrength", default_value=0.)}
+    if "ring" in recipe:
+        params["SunDir"] = expr(ue.MaterialExpressionVectorParameter, parameter_name="SunLocal",
+                                default_value=ue.LinearColor(.796,.558,-.236,1))
+    for tint in ("LowTint", "HighTint", "FrostTint", "OreTint"):
+        params[tint] = expr(ue.MaterialExpressionVectorParameter, parameter_name=tint,
+                            default_value=ue.LinearColor(.1, .1, .1, 1))
+    pins = []
+    for param in params:
+        pin = ue.CustomInput()
+        pin.set_editor_property("input_name", param)
+        pins.append(pin)
+    shader = expr(ue.MaterialExpressionCustom, inputs=pins, code=code,
+                  output_type=ue.CustomMaterialOutputType.CMOT_FLOAT4)
+    for param, node in params.items():
+        connect(node, "A" if param == "FrostMask" else "", shader, param)
+    output(shader, "", ue.MaterialProperty.MP_BASE_COLOR)
+    mask = expr(ue.MaterialExpressionComponentMask, r=False, g=False, b=False, a=True)
+    connect(shader, "", mask, "")
+    emission = expr(ue.MaterialExpressionMultiply)
+    connect(mask, "", emission, "A")
+    connect(params["OreTint"], "", emission, "B")
+    output(emission, "", ue.MaterialProperty.MP_EMISSIVE_COLOR)
+    output(expr(ue.MaterialExpressionConstant, r=.72), "", ue.MaterialProperty.MP_ROUGHNESS)
+    edit.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_NANITE, True)
+    edit.layout_material_expressions(mat)
+    edit.recompile_material(mat)
+    save(mat)
+    return mat
+
+
+def instance(folder, name, parent, colors, scalars):
+    path = f"{folder}/{name}"
+    mi = load(path) if assets.does_asset_exist(path) else create(
+        folder, name, ue.MaterialInstanceConstant, ue.MaterialInstanceConstantFactoryNew())
+    mi.set_editor_property("parent", parent)
+    # UE 5.8's setters return false even after a successful write. Read back instead.
+    for k, v in colors.items():
+        edit.set_material_instance_vector_parameter_value(mi, k, ue.LinearColor(*v, 1))
+        actual = edit.get_material_instance_vector_parameter_value(mi, k)
+        if any(abs(a - b) > 1e-5 for a, b in zip(v, (actual.r, actual.g, actual.b))):
+            raise RuntimeError(f"{name} missing vector {k}")
+    for k, v in scalars.items():
+        edit.set_material_instance_scalar_parameter_value(mi, k, float(v))
+        if abs(v - edit.get_material_instance_scalar_parameter_value(mi, k)) > 1e-5:
+            raise RuntimeError(f"{name} missing scalar {k}")
+    save(mi)
+    return mi
+
+
+def ocean(body, folder, palette, radius, n):
+    if not builder.build_ocean(body, folder, 0.) or not builder.build_depth_map(body, folder, min(2048, 4*n)):
+        raise RuntimeError("Ocean mesh or depth map failed")
+    depth = load(f"{folder}/T_{body.get_editor_property('body_id')}_Depth")
+    collection = load(ROOT + "/Materials/MPC_World")
+    waves = {k: load(ROOT + "/Textures/Water/T_Water_" + k.title().replace("_", ""))
+             for k in ("chop", "swell", "chop_anim", "swell_anim")}
+    set_all(body, {"sea_grid_mesh": load(ROOT + "/Planets/SM_SeaGrid"), "tide_collection": collection})
+    shared["configure_sea_bands"](body)
+    shelf = tuple(.34*a + .07*b for a, b in zip(palette["accent"], palette["ice"]))
+    for variant, prop in (("sea", "ocean_material"), ("near", "sea_grid_material"), ("far", "ocean_far_material")):
+        parent = shared["make_ocean_material"](depth, variant, radius_m=radius, folder=folder,
+                                                waves=waves, collection=collection)
+        mat = instance(folder, "MI_" + variant, parent,
+                       {"Deep": tuple(.5*v for v in palette["sea"]), "Shelf": shelf, "Bed": palette["low"]},
+                       {"ShelfDepth": min(24., radius * .004)})
+        body.set_editor_property(prop, mat)
+
+
+def build_body(recipe, field, n, peak, folder):
+    path = folder + "/DA_Planet"
+    if assets.does_asset_exist(path):
+        body = load(path)
+    else:
+        factory = ue.DataAssetFactory()
+        factory.set_editor_property("data_asset_class", ue.PerihelionBodyDefinition)
+        body = create(folder, "DA_Planet", ue.PerihelionBodyDefinition, factory)
+    radius = recipe["radius_m"]
+    set_all(body, {
+        "body_id": "lab_" + recipe["id"], "display_name": recipe["name"], "radius_m": radius,
+        "parent_id": "aubade", "orbit_radius_m": 800000., "orbit_period_s": 18000.,
+        "orbit_phase_rad": math.pi - .65, "orbit_tilt_rad": 0., "axial_tilt_rad": .4 if "ring" in recipe else 0.,
+        "spin_period_s": 1800., "spin_phase_rad": 0., "surface_gravity": 9.8, "max_gravity": 38.,
+        "influence_radius_m": max(70000., 7 * radius), "scatter": [],
+    })
+    if "gas" in recipe:
+        from planet_lab.giant import build_giant
+        build_giant(body, folder, recipe, shared)
+        save(body)
+        return body
+    palette = {k: linear(v) for k, v in recipe["palette"].items()}
+    air, clouds = recipe["air"], recipe["clouds"]
+    land = instance(folder, "MI_Land", land_parent(recipe),
+                    {"LowTint": palette["low"], "HighTint": palette["high"],
+                     "FrostTint": palette["ice"], "OreTint": palette["accent"]},
+                    {"GlowStrength": recipe["glow"]})
+    terrain = ue.PerihelionTerrainSettings()
+    sea = recipe["sea_fraction"] > 0
+    set_all(terrain, {"seed": recipe["seed"], "face_resolution": n, "render_chunks_per_face": n // 128,
+                      "collision_chunks_per_face": 0, "continents": sea})
+    set_all(body, {
+        "terrain": terrain, "terrain_material": land, "micro_relief": 0.,
+        "atmosphere_height_m": radius * .29 if air else 0.,
+        "rayleigh_scattering": ue.LinearColor(*palette["sky"], 1), "rayleigh_scale": .045 * air,
+        "mie_scale": .0007 * air, "mist_per_km": .14 * air,
+        "cloud_base_m": max(radius * .095, peak + 55), "cloud_thickness_m": radius * .023 if clouds else 0.,
+        "cloud_coverage": clouds, "cloud_material": load(ROOT + "/Materials/M_Clouds") if clouds else None,
+    })
+    if not builder.import_height_field(body, str(field), folder) or not builder.build_terrain(body, folder):
+        raise RuntimeError("Failed to import EPHF or build terrain")
+    if sea:
+        ocean(body, folder, palette, radius, n)
+    if "ring" in recipe:
+        from planet_lab.giant import build_ring
+        body.set_editor_property("globe_lighting", True)
+        build_ring(body, folder, recipe, shared)
+    if "habitat" in recipe or "arch" in recipe:
+        from planet_lab.garden import plant
+        plant(body, folder, recipe, shared, instance)
+    save(body)
+    return body
+
+
+def scene(level, body):
+    levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+    actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)
+    star = load(ROOT + "/Bodies/DA_Aubade")
+    rig_assets = {"star_material": "Materials/M_Stars", "mist_material": "Materials/M_Mist",
+                  "motes_mesh": "Effects/SM_Motes", "motes_material": "Materials/M_Motes",
+                  "puff_mesh": "Effects/SM_Puff", "puff_material": "Materials/M_Puff",
+                  "flame_material": "Materials/M_JetFlame", "underwater_material": "Materials/M_Underwater"}
+    rig_values = {k: load(f"{ROOT}/{v}") for k, v in rig_assets.items()}
+    if not levels.new_level(level):
+        raise RuntimeError(f"Cannot create {level}")
+    shared["sync_bodies"](ue, actors, [star, body])
+    rig = actors.spawn_actor_from_class(ue.PerihelionSkyRig, ue.Vector())
+    set_all(rig, rig_values)
+    actors.spawn_actor_from_class(ue.PlayerStart, ue.Vector(0, 0, 60000))
+    world = ue.get_editor_subsystem(ue.UnrealEditorSubsystem).get_editor_world()
+    world.get_world_settings().set_editor_property("default_game_mode", ue.PerihelionSliceGameMode)
+    if not levels.save_current_level():
+        raise RuntimeError(f"Cannot save {level}")
+
+
+def main():
+    root = Path(os.environ["PERIHELION_LAB_DIR"])
+    recipe = validate(read(root / "recipe.json"))
+    field = root / "terrain.ephf"
+    data, n, peak = b"", 0, 0
+    if "gas" not in recipe:
+        data = field.read_bytes()
+        magic, n, low, peak = struct.unpack_from("<4siff", data)
+        if (magic != b"EPHF" or n not in (128, 256, 512, 1024) or len(data) != 16 + 36*(n+1)**2
+                or not -2000 < low < peak < 2000):
+            raise ValueError("Invalid Planet Lab field")
+    if root.name != key(recipe, data):
+        raise ValueError("Mismatched Planet Lab recipe and field")
+    level = map_path(root.name)
+    folder = level.rsplit("/", 1)[0]
+    if not assets.does_asset_exist(level):
+        scene(level, build_body(recipe, field, n, peak, folder))
+    else:
+        load(folder + "/DA_Planet")
+        ue.log("[planet-lab] using existing map")
+    ue.log("[planet-lab] built " + level)
+
+
+if __name__ == "__main__":
+    main()

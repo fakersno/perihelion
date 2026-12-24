@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "id": "porcelain",
+  "name": "玉色留金",
+  "brief": "青白釉色的古瓷星球，浅浅的积釉纹理，正面只让一道斜向的锔金裂纹醒目，背面留白。",
+  "seed": 1734,
+  "radius_m": 5800,
+  "sea_fraction": 0,
+  "terrain": {
+    "frequency": 0.81,
+    "relief": 0.012,
+    "ridges": 0.0,
+    "terraces": 0,
+    "warp": 0.26,
+    "frost": 0
+  },
+  "landmarks": [
+    {
+      "kind": "rift",
+      "direction": [
+        0.89974,
+        0.17731,
+        0.3988
+      ],
+      "radius_deg": 19,
+      "strength": 0.35,
+      "rotation_deg": -65
+    },
+    {
+      "kind": "rift",
+      "direction": [
+        0.82386,
+        0.56123,
+        -0.07876
+      ],
+      "radius_deg": 11.5,
+      "strength": 0.26,
+      "rotation_deg": -41
+    }
+  ],
+  "palette": {
+    "low": "#c3d3cb",
+    "high": "#e7e4d7",
+    "accent": "#bf8f19",
+    "ice": "#eee8d8",
+    "sea": "#bdd1c9",
+    "sky": "#cbdcd8"
+  },
+  "glow": 0.21,
+  "air": 0.045,
+  "clouds": 0
+}
