@@ -105,6 +105,19 @@ public:
 		bool bPreparing = GShaderCompilingManager && GShaderCompilingManager->IsCompiling();
 #if WITH_EDITOR
 		bPreparing = bPreparing || FAssetCompilingManager::Get().GetNumRemainingAssets() > 0;
+		// Once a deterministic image sequence starts, returning here advances
+		// the waves but not the shot clock. Drain late work within this frame.
+		// Never stall interactive play or an unrestricted performance sweep.
+		if (bPreparing && bList && (bShotStarted || ShotIndex > 0)
+			&& FParse::Param(FCommandLine::Get(), TEXT("Deterministic")))
+		{
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			if (GShaderCompilingManager && GShaderCompilingManager->IsCompiling())
+			{
+				GShaderCompilingManager->FinishAllCompilation();
+			}
+			bPreparing = FAssetCompilingManager::Get().GetNumRemainingAssets() > 0;
+		}
 #endif
 		if (bPreparing)
 		{
