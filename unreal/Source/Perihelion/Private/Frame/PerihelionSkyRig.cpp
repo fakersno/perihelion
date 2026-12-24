@@ -511,8 +511,8 @@ void APerihelionSkyRig::UpdateSky()
 	FVector ViewForward = FVector::ForwardVector;
 	if (const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
 	{
-		Eye = Camera->GetCameraLocation();
-		ViewForward = Camera->GetCameraRotation().Vector();
+		Eye = Frames->CachedViewToWorld().TransformPosition(Camera->GetCameraLocation());
+		ViewForward = Frames->CachedViewToWorld().TransformVectorNoScale(Camera->GetCameraRotation().Vector());
 	}
 	// The stars stay centred on the eye and turn with the inertial sky.
 	Stars->SetWorldLocation(Eye);

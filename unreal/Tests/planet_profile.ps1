@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$Run, [switch]$Legacy, [switch]$Sweep,
-      [switch]$NoReadback, [switch]$Cpu, [string]$Weather='fronts', [switch]$LockTime)
+      [switch]$NoReadback, [switch]$Cpu, [string]$Weather='fronts', [switch]$LockTime, [switch]$Shuttle)
 $ErrorActionPreference='Stop'
+if($Shuttle){$Sweep=$true; $NoReadback=$true}
 if($Sweep -and $Legacy){throw 'Use -Legacy with the original terrain comparison. -Sweep expects orbital terrain on both builds.'}
 if($LockTime -and (!$Sweep -or $Cpu -or $NoReadback)){throw '-LockTime requires -Sweep with screenshots.'}
 $qa="$PSScriptRoot/../Saved/PlanetQA"
@@ -38,6 +39,15 @@ if ($Sweep) {
         'end|300|alabaster|0.90793,-0.18083,0.38340|95|at:0.92171,-0.08727,0.38260,24|82|0,0|0|csvprofile stop'
     )
 }
+if($Shuttle){
+    $route=$shots
+    $shots=@($route[0])
+    foreach($i in 1..10){
+        $shots+=($route -match '^nacre\|' -replace '^nacre',"nacre$i")
+        $shots+=($route -match '^return\|' -replace '^return',"return$i")
+    }
+    $shots+=$route[-1]
+}
 $shots | Set-Content "$dir/list.txt" -Encoding ascii
 $argv=@("`"$project`"",'/Game/Perihelion/Maps/System','-game','-RenderOffscreen','-NoRayTracing','-csvGpuStats','-csvcategories=RHI,DrawCall','-windowed','-ForceRes','-ResX=1348','-ResY=1022','-NoSound','-nosplash','-unattended','-NoP4',"-PerihelionPhotoList=`"$dir/list.txt`"","-PerihelionShotDir=`"$dir`"","-PerihelionShotDelay=5","-PerihelionShotSettle=5","-Abslog=`"$dir/game.log`"")
 if($Legacy){$argv+='-PerihelionFullTerrain'}
@@ -46,6 +56,7 @@ if($Sweep){
     $argv=$argv -replace 'ShotSettle=5','ShotSettle=3.5'
 }
 if($NoReadback -or $Cpu){$argv+='-PerihelionNoReadback'}
+if($Shuttle){$argv=$argv -replace 'ShotSettle=3.5','ShotSettle=1'}
 if($LockTime){
     # For image regression only. Wall-clock performance comes from the unrestricted runs.
     $argv+=@('-Deterministic','-FPS=24')

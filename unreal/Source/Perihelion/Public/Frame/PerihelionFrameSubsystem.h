@@ -75,6 +75,8 @@ public:
 	FQuat SkyRotation() const;
 	/** Unit vector from a point toward the star, in the current frame. */
 	FVector DirectionToStar(const FVector& From) const;
+	/** The camera manager still caches the previous frame during the rebase notification. */
+	const FTransform& CachedViewToWorld() const { return ViewRebase; }
 	/**
 	 * How fast a point fixed to a body (given in the body's own space, cm) is moving in the current
 	 * frame, cm/s. Zero on the reference body; a planet's orbital and spin speed anywhere else.
@@ -109,6 +111,7 @@ private:
 	UPROPERTY() TArray<TWeakObjectPtr<UObject>> Riders;
 	TWeakObjectPtr<APerihelionBody> Reference;
 	TWeakObjectPtr<AActor> Observer;
+	FTransform ViewRebase = FTransform::Identity;
 	double Time = 0.0;
 	bool bPosed = false;
 };

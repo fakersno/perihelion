@@ -200,6 +200,9 @@ void UPerihelionFrameSubsystem::ChangeReference(APerihelionBody* NewReference)
 		Rider->RebaseToFrame(Now, NewVelocity);
 	}
 	Reference = NewReference;
+	// Sky listeners run synchronously inside ApplyPoses. Do not select an atmosphere
+	// by comparing the old view coordinates with the newly rebased planets.
+	TGuardValue<FTransform> ViewGuard(ViewRebase, Now);
 	ApplyPoses();
 	UE_LOG(LogTemp, Log, TEXT("Perihelion frame: reference is now %s"), NewReference ? *NewReference->BodyId().ToString() : TEXT("open space"));
 }

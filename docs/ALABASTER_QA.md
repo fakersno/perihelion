@@ -21,6 +21,9 @@ python Tests/planet_sweep.py before after
 两次都将 `-NoReadback` 换成 `-LockTime` 可使用相同的随机种子和模拟步长检查画面，结果见 `index.html`。
 无渲染的 `-Cpu` 仅用于运行逻辑检查。单独评估远景网格时使用原有的 `-Legacy` 和 `planet_profile.py`。
 
+将两次采样的 `-Sweep -NoReadback` 换成 `-Shuttle`，可在 Nacre 与 Alabaster 间连续往返十次。
+同一分析脚本还会核对每次切换的大气归属，检查是否在返回时短暂套用了第三颗星球的大气。
+
 ## 海岸与峡谷
 
 下图来自 UE 的 PerihelionCapture，左侧为第一阶段基线，右侧为更新后的实机画面。两轮使用同一张 Alabaster 地图、相同相机参数与起始时间、晴天、800 × 660、关闭硬件光追。水波和曝光会随帧变化。

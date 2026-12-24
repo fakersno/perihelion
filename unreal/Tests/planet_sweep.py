@@ -14,7 +14,7 @@ COUNTERS = ("FrameTime", "GameThreadTime", "RenderThreadTime", "GPUTime",
             "GameThread/PlanetLOD", "GameThread/PlanetRebase")
 
 
-def measure(folder, locked=False):
+def measure(folder, locked=False, shuttle=False):
     with (folder / "profile.csv").open(encoding="utf-8-sig") as file:
         rows = list(csv.reader(file))
     header, rows = rows[-2], rows[1:-2]
@@ -41,6 +41,10 @@ def measure(folder, locked=False):
             cut = data[elapsed - ms < 500]
             # The screenshot is requested 3.5s after the marker. Leave margin for GPU latency.
             stable = data[(elapsed > 1100) & (elapsed < 3250)]
+        if shuttle:
+            results[name] = [np.max(cut[:, 0]), np.max(cut[:, 1]), np.max(cut[:, 2]),
+                             *np.sum(cut[:, -2:], axis=0)]
+            continue
         if len(stable) < 20 or (not locked and elapsed[-1] < 3400):
             raise ValueError(f"Unstable capture: {folder}/{name}")
         dt = stable[:, 0]
@@ -68,7 +72,26 @@ def main():
         if re.findall(option, logs[0]) != re.findall(option, logs[1]):
             raise ValueError(f"Different {option} settings")
     locked = "-Deterministic" in logs[0]
-    old, new = measure(a, locked), measure(b, locked)
+    shuttle = "nacre10|" in (a / "list.txt").read_text()
+    old, new = measure(a, locked, shuttle), measure(b, locked, shuttle)
+    if shuttle:
+        # Starting from Nacre, each leg should fit only its target atmosphere.
+        for index, log in enumerate(logs):
+            refs = re.findall(r"Perihelion frame: reference is now (.+)", log)
+            if refs != ["alabaster"] + ["nacre", "alabaster"] * 10:
+                raise ValueError(f"Incorrect shuttle route in {(a,b)[index]}")
+            fitted = re.findall(r"Sky: fit atmosphere to (\w+)", log.split("PerihelionShot: warm at time")[-1])
+            print((a, b)[index].name, "unexpected atmosphere fits", [v for v in fitted if v not in refs])
+            if index == 1 and fitted != refs[1:]:
+                raise ValueError(f"Unexpected intermediate atmosphere: {fitted}")
+        with (b / "comparison.csv").open("w", encoding="utf-8-sig", newline="") as out:
+            writer = csv.writer(out)
+            writer.writerow(["view", "run", "cut_max_ms", "cut_game_max_ms", "cut_render_max_ms",
+                             "lod_sum_ms", "rebase_sum_ms"])
+            for name in old:
+                for run, stats in (("before", old), ("after", new)):
+                    writer.writerow([name, run, *np.round(stats[name], 4)])
+        return
     if "-PerihelionNoReadback" in logs[0]:
         if any(list(folder.glob("*.png")) for folder in (a, b)):
             raise ValueError("Unexpected screenshot readback")
