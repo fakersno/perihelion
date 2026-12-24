@@ -333,7 +333,8 @@ void APerihelionPlayer::UpdateLoading()
 	LoadSeconds += static_cast<float>(FApp::GetDeltaTime());
 	const UPerihelionFrameSubsystem* Frames = GetWorld()->GetSubsystem<UPerihelionFrameSubsystem>();
 	const APerihelionBody* Ground = Frames ? Frames->GetReference() : nullptr;
-	const int32 Streaming = IStreamingManager::Get().GetRenderAssetStreamingManager().GetNumWantingResources()
+	const int32 Streaming = (IStreamingManager::Get().IsRenderAssetStreamingEnabled(EStreamableRenderAssetType::None)
+		? IStreamingManager::Get().GetRenderAssetStreamingManager().GetNumWantingResources() : 0)
 		+ static_cast<int32>(PipelineStateCache::NumActivePrecacheRequests());
 	FText What;
 	float Progress = 0.f;

@@ -11,12 +11,10 @@ struct FPerihelionOceanCascadeRHI
 {
 	/** A(k) and A(-k), RGBA 32-bit float: the waves' amplitudes at time 0 (UPerihelionOceanSim). */
 	FTextureRHIRef Spectrum;
-	/** Written: dx, dz, height, Jacobian - 1. Half-float RGBA with a full mip chain, created for UAV use. */
+	/** Written: dx, dz, height, Jacobian - 1. Half-float RGBA, UAV, no mips. */
 	FTextureRHIRef Move;
-	/** Written: slope x, slope z, slope x^2 + slope z^2, foam. As Move. */
+	/** Slope x, slope z, slope x^2 + slope z^2, persistent foam. Half-float RGBA, UAV, full mip chain. */
 	FTextureRHIRef Slope;
-	/** Foam carried between frames: RGBA half float, UAV, no mips. */
-	FTextureRHIRef Foam;
 	float PatchM = 100.f;
 	float Choppiness = 0.f;
 };

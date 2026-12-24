@@ -1309,8 +1309,12 @@ def alabaster_water(code):
     return code.replace("float painted = smoothstep(FarStart, FarEnd, dM);", r"""
 float bank = smoothstep(0.75,0.91,dot(up,float3(-0.723035,0.641402,0.256561)));
 float shoal = (1.0-smoothstep(7.0,31.0,depth))*bank;
-float flecks = Sea.Patches(Swell,SwellSampler,184.0,0.0)*0.63 + Sea.Patches(Chop,ChopSampler,53.0,0.0)*0.37;
-float coral = smoothstep(0.48,0.74,flecks) * (1.0-smoothstep(5.0,12.0,depth));
+float coral = 0.0;
+[branch] if (bank > 0.0 && depth < 12.0)
+{
+    float flecks = Sea.Patches(Swell,SwellSampler,184.0,0.0)*0.63 + Sea.Patches(Chop,ChopSampler,53.0,0.0)*0.37;
+    coral = smoothstep(0.48,0.74,flecks) * (1.0-smoothstep(5.0,12.0,depth));
+}
 float3 lagoon = lerp(float3(0.052,0.235,0.213),float3(0.003,0.054,0.087),smoothstep(0.0,17.0,depth));
 lagoon *= lerp(1.0,float3(0.37,0.52,0.42),coral);
 water = lerp(water,lagoon,shoal);
@@ -1873,29 +1877,29 @@ float3 water = lerp(Shelf.rgb, Deep.rgb, 1.0 - exp(-depth / ShelfDepth));
 water = lerp(water, Bed.rgb, exp(-depth / 1.2) * 0.8);
 // Surf: broken white water over the last half metre or so. On a shelving shore that is a band tens
 // of metres wide, which is what marks a coast from the air; it is laced, never a solid white.
-// It comes and goes: every seven seconds or so the water runs up the shore and draws back, a little
-// out of step from one stretch of beach to the next.
-float swash = 0.5 + 0.5 * sin(Time * 0.9 + Sea.Patches(Swell, SwellSampler, 140.0, 0.0) * 9.0);
-float foam = saturate(1.0 - depth / lerp(0.22, 0.62, swash));
-// (Kept narrow: on a flat strand a deep band of surf is a white sheet a hundred metres wide. A second line
-// further out read as painted stripes and is gone.)
 // The baked depth comes in steps of a hand's length, so on a flat strand whole fields of the bed sit at one
 // depth and are all surf or none: a white sheet. Surf belongs where the bed shelves; elsewhere a trace is left.
+// Evaluate derivatives across the whole pixel quad before branching. Patches uses explicit mip levels.
 float shelving = length(float2(ddx(depth), ddy(depth))) / max(length(Sea.dpx) + length(Sea.dpy), 0.0002);
-foam *= lerp(0.2, 1.0, smoothstep(0.012, 0.05, shelving));
-// Foam is whole only at the water's very edge. Outward it is eaten into lace and then into flecks: the further
-// from the edge, the more of it has gone (cells of two sizes decide where). Laid on evenly, holes and all, it
-// was a spotted white sheet.
-float lace = Sea.Patches(Chop, ChopSampler, 9.0, 0.7) * 0.62 + Sea.Patches(Chop, ChopSampler, 2.3, 0.3) * 0.38;
-// And it is a froth of bubbles, not a sheet: it thins to nothing at its edges (a hard threshold cut it out
-// like paper) and is full of small holes, a hand across.
-float fizz = Sea.Patches(Chop, ChopSampler, 0.55, 0.9);
-float eaten = smoothstep(0.0, 0.55, foam - (1.0 - lace) * 0.85) * lerp(0.5, 1.0, fizz);
-foam = lerp(foam * 0.45, eaten, 1.0 - smoothstep(60.0, 600.0, dM)) * 0.75;
-// From far away the surf is a faint pale edge, not a white line: at full strength it is brighter
-// than anything else on the planet and shows straight through thin cloud.
-foam *= lerp(1.0, 0.45, smoothstep(2000.0, 9000.0, dM));
-foam = max(foam, whitecap * lerp(0.55, 1.0, lace));
+// Swash reaches at most 0.62 m. In deeper water only a whitecap can make foam or stir plankton.
+float foam = 0.0;
+float lace = 0.0;
+const float maxSwash = 0.62;
+[branch] if (depth < maxSwash || whitecap > 0.0)
+{
+    // Every seven seconds or so the water runs up the shore and draws back, out of step along the beach.
+    float swash = 0.5 + 0.5 * sin(Time * 0.9 + Sea.Patches(Swell, SwellSampler, 140.0, 0.0) * 9.0);
+    foam = saturate(1.0 - depth / lerp(0.22, maxSwash, swash));
+    foam *= lerp(0.2, 1.0, smoothstep(0.012, 0.05, shelving));
+    // Foam is whole only at the water's very edge. Outward it is eaten into lace and then into flecks.
+    lace = Sea.Patches(Chop, ChopSampler, 9.0, 0.7) * 0.62 + Sea.Patches(Chop, ChopSampler, 2.3, 0.3) * 0.38;
+    float fizz = Sea.Patches(Chop, ChopSampler, 0.55, 0.9);
+    float eaten = smoothstep(0.0, 0.55, foam - (1.0 - lace) * 0.85) * lerp(0.5, 1.0, fizz);
+    foam = lerp(foam * 0.45, eaten, 1.0 - smoothstep(60.0, 600.0, dM)) * 0.75;
+    // Distant surf is a faint edge so that it does not shine through thin cloud.
+    foam *= lerp(1.0, 0.45, smoothstep(2000.0, 9000.0, dM));
+    foam = max(foam, whitecap * lerp(0.55, 1.0, lace));
+}
 float painted = smoothstep(FarStart, FarEnd, dM);
 // The sea does not end in a line on the sand: its last hand's depth is so thin that it is the wet sand under
 // it with a shine on top, and it becomes the beach by degrees.
@@ -2276,6 +2280,55 @@ def ocean_code():
     values = _chart_values()
     values.update({f"P{index}": _hlsl(cascade["patch_m"]) for index, cascade in enumerate(SEA_CASCADES)})
     return string.Template(OCEAN_CODE).substitute(values)
+
+
+def upgrade_ocean_code(old, reef):
+    """Preserve the existing planet's shoal width, reef mask and all lighting edits."""
+    fresh = ocean_code()
+    start, end = "// Surf: broken white", "float painted ="
+    stop = "float bank =" if reef else end
+    surf = fresh[fresh.index(start):fresh.index(end)]
+    code = old[:old.index(start)] + surf + ("\n" if reef else "") + old[old.index(stop):]
+    if reef and "float coral = 0.0;" not in code:
+        first = code.index("float flecks = Sea.Patches(")
+        last = code.index("float3 lagoon =", first)
+        lines = code[first:last].splitlines()
+        if len(lines) != 2 or not lines[1].startswith("float coral = smoothstep(0.48,0.74,flecks) * (1.0-smoothstep(5.0,12.0,depth))"):
+            raise RuntimeError("Unrecognised reef shading, refusing to replace it")
+        guarded = ("float coral = 0.0;\n[branch] if (bank > 0.0 && depth < 12.0)\n{\n"
+                   "    " + lines[0] + "\n    " + lines[1].removeprefix("float ") + "\n}\n")
+        code = code[:first] + guarded + code[last:]
+    return code
+
+
+def refresh_ocean_shading():
+    """In an isolated editor, upgrade only the surf and reef blocks on existing water materials."""
+    updates = []
+    for suffix in ("", "_Alabaster", "_Earth", "_Vesper"):
+        reef = suffix == "_Alabaster"
+        for grid in ("", "Near", "Far"):
+            path = f"{ROOT}/Materials/M_Ocean{grid}{suffix}"
+            if not ASSETS.does_asset_exist(path):
+                continue
+            mat = ASSETS.load_asset(path)
+            nodes = [node for i in range(16)
+                     if (node := unreal.find_object(mat, f"MaterialExpressionCustom_{i}"))
+                     and "// Surf: broken white" in node.get_editor_property("code")]
+            if len(nodes) != 1:
+                raise RuntimeError(f"Unrecognised ocean shader on {path}")
+            old = nodes[0].get_editor_property("code")
+            # Preserve other in-place upgrades and world-specific settings. Locate every block before saving.
+            code = upgrade_ocean_code(old, reef)
+            if code != old:
+                updates.append((mat, nodes[0], code))
+    for mat, node, code in updates:
+        mat.modify()
+        node.set_editor_property("code", code)
+        EDIT.recompile_material(mat)
+        ASSETS.remove_metadata_tag(mat, "PerihelionStamp")
+        if not ASSETS.save_loaded_asset(mat, False):
+            raise RuntimeError(f"Could not save {mat.get_name()}")
+    log(f"Updated surf on {len(updates)} water materials")
 
 
 def _sea_chart(u, v, turn, shift):
@@ -2693,17 +2746,15 @@ float profile = smoothstep(base, base + 0.22, NormAlt) * (1.0 - smoothstep(top *
 if (Debug > 0.5 && Debug < 1.5) return profile * step(0.5, frac(pm.x / 1000.0)) * Density;
 if (Debug > 1.5 && Debug < 2.5) return profile * step(0.5, weather) * Density;
 if (Debug > 2.5) return profile * step(0.6, Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, pm / Billow, 0).r) * Density;
+// The weather mask is deliberately conservative. Outside the actual bank both the veil and
+// billows are empty (Shape is UNORM). Keep the original path for negative erosion overrides.
+[branch] if (profile == 0.0 && Erode >= 0.0) return 0.0;
 // Fill: even the heart of a system is broken cloud, not one slab.
 float cover = fronts * profile * Fill;
 // Drift is the wind: how far the billows have moved, in repeats of their texture (0..1, set by the
 // sky rig from the game's own clock). The engine's Time is not used: it is large enough that
 // adding it to a texture coordinate rounds the coordinate off and cuts the clouds into slabs.
 float3 drift = float3(Drift, 0.0, 0.0);
-float shape = Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, turned / Billow + push + drift, 0).r;
-float dns = saturate((shape - (1.0 - cover)) / max(cover, 0.001));
-// Thin at the edge and thick at the heart: a cloud that is as dense at its rim as at its middle has
-// a surface, like a thing cut from foam.
-dns = dns * dns * (2.2 - 1.2 * dns);
 // How a cloud looks depends on how far away it is. Near the camera: separate billows with frayed
 // edges. Far away (from FarStart to FarEnd metres) none of that can be made out, and drawing it
 // anyway turns a planet's cloud cover into popcorn: what is seen from orbit is the weather itself,
@@ -2717,20 +2768,36 @@ float far = smoothstep(FarStart, FarEnd, camM);
 // (Only for what the eye sees: the shadow a cloud casts, and the light inside it, take the cloud as it
 // is. Thinned for the shadow too, every cloud's shadow had a hole that went along with the player.)
 float near = (1.0 - smoothstep(NearStart, NearEnd, camM)) * (ShDist > 0.5 ? 0.0 : 1.0);
-// Wisps eat into the edges and leave the dense cores alone.
-float wisps = Texture3DSampleLevel(Detail, View.MaterialTextureBilinearWrapedSampler, turned.yzx / Wisp + push * 2.0 - drift * 3.0, 0).r;
-float fine = Texture3DSampleLevel(Detail, View.MaterialTextureBilinearWrapedSampler, turned.zxy / (Wisp * 0.29) + push * 3.0 + drift * 5.0 + 0.37, 0).r;
-float eaten = saturate(wisps * (1.0 - 0.45 * near) + fine * 0.55 * near) * min(Erode + 0.2 * near, 0.95) * (1.0 - far);
-dns = saturate((dns - eaten) / (1.0 - eaten));
-float mottle = Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, turned.zxy / (Billow * 2.6) + push * 0.5 + 0.43, 0).r;
-// From orbit a weather system has an edge: inside it the sky is cloud, broken into cells and
-// streets with gaps of clear air; outside it there is none. (Left soft, the whole planet reads as
-// frosted glass.) The cover is drawn up to a firm edge and the cloud within it into distinct masses.
-float system = smoothstep(0.30, 0.62, fronts);
-float cells = Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, turned / (Billow * 0.85) + push + drift * 0.6 + 0.19, 0).r;
-float masses = smoothstep(0.40, 0.62, mottle * 0.55 + cells * 0.45);
-float veil = system * profile * masses;
-dns = lerp(dns, veil, far * FarVeil);
+// The weight endpoints cover whole stretches of a ray. Keep both paths in the transition,
+// including the billows at long range when a weather override sets FarVeil below one.
+float veilWeight = far * FarVeil;
+float dns = 0.0;
+[branch] if (veilWeight != 1.0)
+{
+    float shape = Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, turned / Billow + push + drift, 0).r;
+    dns = saturate((shape - (1.0 - cover)) / max(cover, 0.001));
+    dns = dns * dns * (2.2 - 1.2 * dns);
+    // Erosion cannot add density. Fine grain has zero weight on shadow rays and outside NearEnd.
+    [branch] if (far < 1.0 && (dns > 0.0 || Erode < 0.0))
+    {
+        float wisps = Texture3DSampleLevel(Detail, View.MaterialTextureBilinearWrapedSampler, turned.yzx / Wisp + push * 2.0 - drift * 3.0, 0).r;
+        float fine = 0.0;
+        [branch] if (near > 0.0)
+            fine = Texture3DSampleLevel(Detail, View.MaterialTextureBilinearWrapedSampler, turned.zxy / (Wisp * 0.29) + push * 3.0 + drift * 5.0 + 0.37, 0).r;
+        float eaten = saturate(wisps * (1.0 - 0.45 * near) + fine * 0.55 * near) * min(Erode + 0.2 * near, 0.95) * (1.0 - far);
+        dns = saturate((dns - eaten) / (1.0 - eaten));
+    }
+}
+// Only the orbital veil uses the mottling and cell volumes.
+[branch] if (veilWeight != 0.0)
+{
+    float mottle = Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, turned.zxy / (Billow * 2.6) + push * 0.5 + 0.43, 0).r;
+    float system = smoothstep(0.30, 0.62, fronts);
+    float cells = Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, turned / (Billow * 0.85) + push + drift * 0.6 + 0.19, 0).r;
+    float masses = smoothstep(0.40, 0.62, mottle * 0.55 + cells * 0.45);
+    float veil = system * profile * masses;
+    dns = lerp(dns, veil, veilWeight);
+}
 return dns * Density * lerp(1.0, FarThin, far) * lerp(1.0, NearThin, near * near);
 """
 
@@ -2798,10 +2865,38 @@ def cloud_textures():
     return textures
 
 
+def cloud_stamp(density):
+    return stamp_of("clouds-v27", density, CLOUD_COVER_CODE, CLOUD_LIT_CODE, 2e-5)
+
+
+def upgrade_cloud_material():
+    """Patch only the density code of an existing generated M_Clouds, preserving its graph and references."""
+    path = f"{ROOT}/Materials/M_Clouds"
+    material = ASSETS.load_asset(path)
+    if not material:
+        raise RuntimeError(f"Missing {path}")
+    stamp = ASSETS.get_metadata_tag(material, "PerihelionStamp")
+    # Identify the generated density node by reproducing the original asset fingerprint.
+    for i in range(3):
+        node = unreal.find_object(material, f"MaterialExpressionCustom_{i}")
+        if not node or cloud_stamp(node.get_editor_property("code")) != stamp:
+            continue
+        if stamp != cloud_stamp(CLOUD_CODE):
+            material.modify()
+            node.set_editor_property("code", CLOUD_CODE)
+            EDIT.recompile_material(material)
+            ASSETS.set_metadata_tag(material, "PerihelionStamp", cloud_stamp(CLOUD_CODE))
+            if not ASSETS.save_loaded_asset(material, False):
+                raise RuntimeError(f"Could not save {path}")
+            log("Updated M_Clouds density")
+        return material
+    raise RuntimeError("M_Clouds: unexpected graph or local density edits, leaving the asset unchanged")
+
+
 def make_cloud_material():
     weather_texture, shape_texture, detail_texture = cloud_textures()
     path = f"{ROOT}/Materials/M_Clouds"
-    stamp = stamp_of("clouds-v27", CLOUD_CODE, CLOUD_COVER_CODE, CLOUD_LIT_CODE, 2e-5)
+    stamp = cloud_stamp(CLOUD_CODE)
     kept = unchanged(path, stamp)
     if kept:
         return kept

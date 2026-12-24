@@ -11,11 +11,14 @@
 !/unreal/Tools/build_nacre.py
 !/unreal/Tools/build_alabaster.py
 !/unreal/Tools/build_vesper.py
+!/unreal/Tools/build_orbital.py
+!/unreal/Tools/upgrade_planet_shading.py
 !/unreal/Tools/planet_registry.py
 !/unreal/Tests/
 /unreal/Tests/*
 !/unreal/Tests/planet_*.py
 !/unreal/Tests/planet_capture.ps1
+!/unreal/Tests/planet_profile.ps1
 !/unreal/Tools/fetch_polyhaven.py
 !/unreal/Tools/fetch_polyhaven_alpha.py
 !/unreal/Tools/fetch_polyhaven_ids.py

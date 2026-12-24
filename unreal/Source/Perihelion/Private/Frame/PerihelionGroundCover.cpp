@@ -22,6 +22,11 @@ namespace
 	constexpr double GrowSecondsOnArrival = 1.5;
 	constexpr int32 MaxPooled = 1200;
 
+	bool InTier(const FPerihelionGroundCoverRule& Rule, bool bFar)
+	{
+		return Rule.bFar == bFar && Rule.Mesh && Rule.DensityPerM2 > 0.f;
+	}
+
 	const FVector FaceN[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 	const FVector FaceU[6] = {{0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {0, 1, 0}};
 	const FVector FaceV[6] = {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}, {0, 1, 0}, {1, 0, 0}};
@@ -55,7 +60,17 @@ void UPerihelionGroundCoverComponent::TickComponent(float DeltaTime, ELevelTick 
 	const APerihelionBody* Body = Cast<APerihelionBody>(GetOwner());
 	const UPerihelionBodyDefinition* D = Body ? Body->Definition.Get() : nullptr;
 	const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
-	if (!D || D->GroundCover.IsEmpty() || !Camera)
+	if (!D || !D->GroundCover.ContainsByPredicate([this](const FPerihelionGroundCoverRule& Rule) { return InTier(Rule, bFarTier); }))
+	{
+		if (!Cells.IsEmpty())
+		{
+			Regrow();
+		}
+		bHaveLast = false;
+		bSettled = true;
+		return;
+	}
+	if (!Camera)
 	{
 		bSettled = true;
 		return;
@@ -140,30 +155,65 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 	const UPerihelionBodyDefinition& D = *Body->Definition;
 	const int32 Face = Address.X;
 	const double CellAreaM2 = FMath::Square(CellSizeCm / 100.0);
-	// The ground inside one cell is sampled once on a small lattice; every plant then reads its
-	// position and slope from the lattice. Evaluating terrain noise per plant costs milliseconds
-	// per cell at meadow densities, which shows as hitching while you walk.
 	constexpr int32 Lattice = 17;
-	FVector Ground[Lattice][Lattice];
-	FVector GroundDir[Lattice][Lattice];
-	for (int32 J = 0; J < Lattice; ++J)
+	auto Coordinate = [this](int32 Axis, int32 Index)
 	{
-		for (int32 I = 0; I < Lattice; ++I)
-		{
-			const double U = FMath::Tan(((Address.Y + static_cast<double>(I) / (Lattice - 1)) / CellsPerFace * 2.0 - 1.0) * UE_DOUBLE_PI / 4.0);
-			const double V = FMath::Tan(((Address.Z + static_cast<double>(J) / (Lattice - 1)) / CellsPerFace * 2.0 - 1.0) * UE_DOUBLE_PI / 4.0);
-			GroundDir[J][I] = (FaceN[Face] + FaceU[Face] * U + FaceV[Face] * V).GetSafeNormal();
-			Ground[J][I] = FPerihelionTerrain::SurfacePointCm(D, GroundDir[J][I], false);
-		}
+		return FMath::Tan(((Axis + static_cast<double>(Index) / (Lattice - 1)) / CellsPerFace * 2.0 - 1.0) * UE_DOUBLE_PI / 4.0);
+	};
+	auto Direction = [Face](double U, double V)
+	{
+		return (FaceN[Face] + FaceU[Face] * U + FaceV[Face] * V).GetSafeNormal();
+	};
+	// Reject empty cells at the same centre sample as before, without evaluating the full lattice.
+	const FVector CellDir = Direction(Coordinate(Address.Y, Lattice / 2), Coordinate(Address.Z, Lattice / 2));
+	if (FPerihelionTerrain::Ice(D.Terrain, CellDir) > 0.4 || FPerihelionTerrain::InsidePlateau(D.Terrain, D.RadiusM, CellDir, 0.35))
+	{
+		return;
 	}
-	const FVector CellDir = GroundDir[Lattice / 2][Lattice / 2];
-	const bool bLift = D.MicroRelief > 0.f && FPerihelionTerrain::ReliefStandsUp(D);
-	// One answer per cell is enough for these slow fields.
 	const double CellMoisture = FPerihelionTerrain::Moisture(D.Terrain, CellDir);
 	const double CellCover = FPerihelionTerrain::Cover(D.Terrain, CellDir);
-	const bool bCellOnIce = FPerihelionTerrain::Ice(D.Terrain, CellDir) > 0.4;
+	TArray<int32, TInlineAllocator<64>> Rules;
+	double LowestM = TNumericLimits<double>::Max();
+	for (int32 RuleIndex = 0; RuleIndex < D.GroundCover.Num(); ++RuleIndex)
+	{
+		const FPerihelionGroundCoverRule& Rule = D.GroundCover[RuleIndex];
+		if (InTier(Rule, bFarTier) && CellMoisture >= Rule.MoistureMin && CellMoisture <= Rule.MoistureMax
+			&& CellCover >= Rule.CoverMin && CellCover <= Rule.CoverMax)
+		{
+			Rules.Add(RuleIndex);    // original order and original random seeds
+			LowestM = FMath::Min(LowestM, static_cast<double>(Rule.AltitudeMinM));
+		}
+	}
+	if (Rules.IsEmpty())
+	{
+		return;
+	}
+
+	// Every plant reads its position and slope from this shared lattice.
+	double U[Lattice];
+	FVector Ground[Lattice][Lattice];
+	double MaxRadiusSq = 0.0;
+	for (int32 I = 0; I < Lattice; ++I)
+	{
+		U[I] = Coordinate(Address.Y, I);
+	}
+	for (int32 J = 0; J < Lattice; ++J)
+	{
+		const double V = Coordinate(Address.Z, J);
+		for (int32 I = 0; I < Lattice; ++I)
+		{
+			Ground[J][I] = FPerihelionTerrain::SurfacePointCm(D, Direction(U[I], V), false);
+			MaxRadiusSq = FMath::Max(MaxRadiusSq, Ground[J][I].SizeSquared());
+		}
+	}
+	// A bilinear combination cannot have a greater radius than its largest corner.
+	// Skip submerged cells only when every rule fails, allowing a millimetre for roundoff.
 	const double DatumCm = D.RadiusM * 100.0;
-	const bool bCellOnPlateau = FPerihelionTerrain::InsidePlateau(D.Terrain, D.RadiusM, CellDir, 0.35);
+	if (FMath::Sqrt(MaxRadiusSq) + 0.1 < DatumCm + LowestM * 100.0)
+	{
+		return;
+	}
+	const bool bLift = D.MicroRelief > 0.f && FPerihelionTerrain::ReliefStandsUp(D);
 	struct FCellBatch
 	{
 		UStaticMesh* Mesh = nullptr;
@@ -172,18 +222,9 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 		TArray<FTransform> Instances;
 	};
 	TArray<FCellBatch> Batches;
-	for (int32 RuleIndex = 0; RuleIndex < D.GroundCover.Num(); ++RuleIndex)
+	for (int32 RuleIndex : Rules)
 	{
 		const FPerihelionGroundCoverRule& Rule = D.GroundCover[RuleIndex];
-		if (!Rule.Mesh || Rule.DensityPerM2 <= 0.f || Rule.bFar != bFarTier)
-		{
-			continue;
-		}
-		if (bCellOnPlateau || bCellOnIce || CellMoisture < Rule.MoistureMin || CellMoisture > Rule.MoistureMax
-			|| CellCover < Rule.CoverMin || CellCover > Rule.CoverMax)
-		{
-			continue;        // the middle of a plateau is trodden ground; or the wrong soil for this plant
-		}
 		FRandomStream Random(HashCombine(HashCombine(GetTypeHash(Address), D.Terrain.Seed), RuleIndex * 7919));
 		// Sparse things (one boulder to several cells) still appear: the fraction is a chance.
 		const double Expected = Rule.DensityPerM2 * CellAreaM2;

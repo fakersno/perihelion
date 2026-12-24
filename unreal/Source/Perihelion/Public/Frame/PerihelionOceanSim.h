@@ -23,7 +23,7 @@ struct FPerihelionSeaBand;
  * (UPerihelionSeaSurfaceComponent) match what is drawn.
  *
  * Its textures, per cascade, for the sea's materials (CascNMove, CascNSlope): the sideways move and height
- * of the water (metres) and its slopes, slope squared and foam, each with every mip.
+ * of the water (metres, mip zero) and its slopes, slope squared and foam (full mip chain).
  */
 UCLASS()
 class PERIHELION_API UPerihelionOceanSim : public UObject
@@ -52,6 +52,5 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UTexture2D>> Spectra;
 	UPROPERTY() TArray<TObjectPtr<UTextureRenderTarget2D>> Moves;
 	UPROPERTY() TArray<TObjectPtr<UTextureRenderTarget2D>> Slopes;
-	UPROPERTY() TArray<TObjectPtr<UTextureRenderTarget2D>> Foams;
 	double GravityMs2 = 9.81;
 };

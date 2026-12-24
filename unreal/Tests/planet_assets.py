@@ -51,6 +51,48 @@ def check_materials(body):
     return collection
 
 
+def check_orbital_terrain():
+    meshes = set()
+    for folder in ("Bodies", "Solar"):
+        for path in assets.list_assets(f"{root}/{folder}", recursive=False):
+            if not path.split("/")[-1].startswith("DA_"):
+                continue
+            body = assets.load_asset(path)
+            if not isinstance(body, unreal.PerihelionBodyDefinition) or not body.get_editor_property("terrain_chunks"):
+                continue
+            mesh = body.get_editor_property("orbital_terrain")
+            assert isinstance(mesh, unreal.StaticMesh), path
+            assert mesh.get_path_name() not in meshes, path
+            assert mesh.get_num_lods() > 0 and mesh.get_num_sections(0) > 0, path
+            meshes.add(mesh.get_path_name())
+    assert meshes
+    unreal.log(f"[planet-qa] PASS {len(meshes)} orbital meshes")
+
+
+def check_shading():
+    def custom_codes(mat):
+        return [node.get_editor_property("code").strip() for i in range(16)
+                if (node := unreal.find_object(mat, f"MaterialExpressionCustom_{i}"))]
+
+    cloud = load("Materials/M_Clouds")
+    assert build["CLOUD_CODE"].strip() in custom_codes(cloud)
+    assert assets.get_metadata_tag(cloud, "PerihelionStamp") == build["cloud_stamp"](build["CLOUD_CODE"])
+    count = 0
+    for suffix in ("", "_Alabaster", "_Vesper", "_Earth"):
+        expected = build["ocean_code"]()
+        if suffix == "_Alabaster":
+            expected = build["alabaster_water"](expected)
+        for grid in ("", "Far", "Near"):
+            mat = load(f"Materials/M_Ocean{grid}{suffix}")
+            # Some earlier bakes still mention the previous class and .usf names in comments.
+            codes = [s.replace("UEphemeraOceanSim", "UPerihelionOceanSim")
+                      .replace("Shaders/EphemeraOcean.usf", "Shaders/PerihelionOcean.usf")
+                     for s in custom_codes(mat)]
+            assert expected.strip() in codes, mat
+            count += 1
+    unreal.log(f"[planet-qa] PASS cloud density and {count} ocean shaders")
+
+
 def test_system():
     levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -98,3 +140,7 @@ if __name__ == "__main__":
     if "-PlanetIsolatedQA" not in unreal.SystemLibrary.get_command_line():
         raise RuntimeError("Run in a disposable editor process with -PlanetIsolatedQA -ExecutePythonScript=...")
     test_system()
+    if "-PlanetOrbitalQA" in unreal.SystemLibrary.get_command_line():
+        check_orbital_terrain()
+    if "-PlanetShadingQA" in unreal.SystemLibrary.get_command_line():
+        check_shading()

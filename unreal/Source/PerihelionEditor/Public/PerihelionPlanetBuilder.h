@@ -71,6 +71,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Perihelion")
 	static bool BuildTerrain(UPerihelionBodyDefinition* Definition, const FString& PackageFolder);
 
+	/** Also usable on an already baked body without rebuilding its terrain or collision. */
+	UFUNCTION(BlueprintCallable, Category = "Perihelion")
+	static bool BuildOrbitalTerrain(UPerihelionBodyDefinition* Definition, const FString& PackageFolder);
+
 	/**
 	 * Places sparse things (rocks, trees, dead wood) over the whole body by rule and stores the
 	 * instances on the definition, replacing any earlier scatter. Deterministic for a given seed.

@@ -79,12 +79,10 @@ void FftCS(uint3 Group : SV_GroupID, uint3 Thread : SV_GroupThreadID)
 	const uint lane = Group.x;
 	const uint2 p0 = Horizontal ? uint2(j, lane) : uint2(lane, j);
 	const uint2 p1 = Horizontal ? uint2(j + OCEAN_N / 2, lane) : uint2(lane, j + OCEAN_N / 2);
-	FftA[0][j] = SpecA[p0];
-	FftB[0][j] = SpecB[p0];
-	FftA[0][j + OCEAN_N / 2] = SpecA[p1];
-	FftB[0][j + OCEAN_N / 2] = SpecB[p1];
-	GroupMemoryBarrierWithGroupSync();
-	uint src = 0;
+	// The first butterfly reads exactly the texels this thread loads. The last writes
+	// exactly its two outputs. Only intermediate stages exchange data with other lanes.
+	float4 a0 = SpecA[p0], a1 = SpecA[p1];
+	float4 b0 = SpecB[p0], b1 = SpecB[p1];
 	[unroll] for (uint stage = 0; stage < OCEAN_LOG2; ++stage)
 	{
 		const uint ns = 1u << stage;
@@ -92,24 +90,30 @@ void FftCS(uint3 Group : SV_GroupID, uint3 Thread : SV_GroupThreadID)
 		float s, c;
 		sincos(OCEAN_PI * float(r) / float(ns), s, c);
 		const float2 w = float2(c, s);
-		const float4 a0 = FftA[src][j];
-		const float4 a1 = FftA[src][j + OCEAN_N / 2];
-		const float4 b0 = FftB[src][j];
-		const float4 b1 = FftB[src][j + OCEAN_N / 2];
 		const float4 a1w = float4(CMul(a1.xy, w), CMul(a1.zw, w));
 		const float4 b1w = float4(CMul(b1.xy, w), CMul(b1.zw, w));
-		const uint d = (j / ns) * ns * 2 + r;
-		FftA[1 - src][d] = a0 + a1w;
-		FftA[1 - src][d + ns] = a0 - a1w;
-		FftB[1 - src][d] = b0 + b1w;
-		FftB[1 - src][d + ns] = b0 - b1w;
-		src = 1 - src;
-		GroupMemoryBarrierWithGroupSync();
+		if (stage + 1 == OCEAN_LOG2)
+		{
+			SpecA[p0] = a0 + a1w;
+			SpecA[p1] = a0 - a1w;
+			SpecB[p0] = b0 + b1w;
+			SpecB[p1] = b0 - b1w;
+		}
+		else
+		{
+			const uint dst = stage & 1u;
+			const uint d = (j / ns) * ns * 2 + r;
+			FftA[dst][d] = a0 + a1w;
+			FftA[dst][d + ns] = a0 - a1w;
+			FftB[dst][d] = b0 + b1w;
+			FftB[dst][d + ns] = b0 - b1w;
+			GroupMemoryBarrierWithGroupSync();
+			a0 = FftA[dst][j];
+			a1 = FftA[dst][j + OCEAN_N / 2];
+			b0 = FftB[dst][j];
+			b1 = FftB[dst][j + OCEAN_N / 2];
+		}
 	}
-	SpecA[p0] = FftA[src][j];
-	SpecB[p0] = FftB[src][j];
-	SpecA[p1] = FftA[src][j + OCEAN_N / 2];
-	SpecB[p1] = FftB[src][j + OCEAN_N / 2];
 }
 
 // --------------------------------------------------------------------------------------- assemble ---
@@ -117,7 +121,6 @@ Texture2D<float4> FieldA;             // after both passes: (dx, dz, h, dxz)
 Texture2D<float4> FieldB;             // (hx, hz, dxx, dzz)
 RWTexture2D<float4> MoveOut;          // dx, dz, h, J - 1 (metres)
 RWTexture2D<float4> SlopeOut;         // slope x, slope z, slope x^2 + slope z^2, foam
-RWTexture2D<float4> FoamState;        // r: foam carried from frame to frame
 float DeltaS;
 float FoamStart;                      // the Jacobian below which water is breaking
 float FoamFull;                       // ... and fully white
@@ -137,8 +140,8 @@ void AssembleCS(uint3 Id : SV_DispatchThreadID)
 	const float sx = clamp(((1.0 + zz) * hx - hz * xz) / held, -4.0, 4.0);
 	const float sz = clamp(((1.0 + xx) * hz - hx * xz) / held, -4.0, 4.0);
 	const float source = saturate((FoamStart - jac) / max(FoamStart - FoamFull, 0.01));
-	const float foam = max(source, FoamState[Id.xy].r * exp(-DeltaS / max(FoamSeconds, 0.01)));
-	FoamState[Id.xy] = float4(foam, 0.0, 0.0, 0.0);
+	// Each thread owns one texel. Mip zero's alpha is already the previous frame's half-float foam.
+	const float foam = max(source, SlopeOut[Id.xy].a * exp(-DeltaS / max(FoamSeconds, 0.01)));
 	MoveOut[Id.xy] = float4(dx, dz, h, jac - 1.0);
 	SlopeOut[Id.xy] = float4(sx, sz, sx * sx + sz * sz, foam);
 }

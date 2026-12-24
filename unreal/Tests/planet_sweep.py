@@ -1,0 +1,93 @@
+"""Compare two planet_profile.ps1 -Sweep runs. Use -NoReadback for cut timings."""
+import argparse
+import csv
+import re
+
+import numpy as np
+
+from planet_profile import ROOT, check_run, compare_views, report
+
+
+COUNTERS = ("FrameTime", "GameThreadTime", "RenderThreadTime", "GPUTime",
+            "GPU/VolumetricCloud", "GPU/VolumetricCloudShadow",
+            "GPU/SingleLayerWater", "GPU/SingleLayerWaterDepthPrepass",
+            "GameThread/PlanetLOD", "GameThread/PlanetRebase")
+
+
+def measure(folder, locked=False):
+    with (folder / "profile.csv").open(encoding="utf-8-sig") as file:
+        rows = list(csv.reader(file))
+    header, rows = rows[-2], rows[1:-2]
+    if header[0] != "EVENTS":
+        raise ValueError("Truncated capture")
+    views = {match[1]: i for i, row in enumerate(rows)
+             if (match := re.search(r"View:(\w+)", row[0]))}
+    order = [line.split("|")[0] for line in (folder / "list.txt").read_text().splitlines()]
+    if list(views) != order[1:]:
+        raise ValueError(f"Camera marker mismatch in {folder}")
+    indices = [header.index(key) for key in COUNTERS]
+    values = np.array([[float(row[i] or 0) if i < len(row) else 0.0 for i in indices] for row in rows])
+    results = {}
+    for name, following in zip(order[1:-1], order[2:]):
+        data = values[views[name]:views[following]]
+        ms = data[:, 0]
+        if locked:
+            # CSV FrameTime is wall-clock time. Match by simulation frame for the fixed-step rerun.
+            if len(ms) not in range(97, 102):
+                raise ValueError(f"Unexpected fixed timestep: {folder}/{name} ({len(ms)} frames)")
+            cut, stable = data[:12], data[26:78]
+        else:
+            elapsed = np.cumsum(ms)
+            cut = data[elapsed - ms < 500]
+            # The screenshot is requested 3.5s after the marker. Leave margin for GPU latency.
+            stable = data[(elapsed > 1100) & (elapsed < 3250)]
+        if len(stable) < 20 or (not locked and elapsed[-1] < 3400):
+            raise ValueError(f"Unstable capture: {folder}/{name}")
+        dt = stable[:, 0]
+        results[name] = [len(dt), 1000 / dt.mean(), np.median(dt), np.percentile(dt, 95),
+                         *np.median(stable[:, 1:-2], axis=0), np.max(cut[:, 0]),
+                         np.max(cut[:, 1]), np.max(cut[:, 2]), *np.sum(cut[:, -2:], axis=0)]
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before")
+    parser.add_argument("after")
+    args = parser.parse_args()
+    a, b = ROOT / args.before, ROOT / args.after
+    if (a / "list.txt").read_bytes() != (b / "list.txt").read_bytes():
+        raise ValueError("Camera lists differ")
+    logs = [(folder / "game.log").read_text(errors="replace") for folder in (a, b)]
+    if any("list finished" not in log for log in logs):
+        raise ValueError("Incomplete sweep")
+    if any("-NullRHI" in log for log in logs):
+        raise ValueError("CPU smoke captures have no GPU counters")
+    for option in ("-PerihelionNoReadback", "-Deterministic", r"-FPS=\d+", r"-PerihelionWeather=\w+",
+                   r"-ResX=\d+", r"-ResY=\d+"):
+        if re.findall(option, logs[0]) != re.findall(option, logs[1]):
+            raise ValueError(f"Different {option} settings")
+    locked = "-Deterministic" in logs[0]
+    old, new = measure(a, locked), measure(b, locked)
+    if "-PerihelionNoReadback" in logs[0]:
+        if any(list(folder.glob("*.png")) for folder in (a, b)):
+            raise ValueError("Unexpected screenshot readback")
+        if check_run(a, False)[0] != check_run(b, False)[0]:
+            raise ValueError("Reference sequence changed")
+    else:
+        errors = compare_views(a, b, legacy=False)
+        report(a, b, old, new, errors, sweep=True, locked=locked)
+        print("RGB MAE", {v: round(float(m), 2) for v, (m, _) in errors.items()})
+    with (b / "comparison.csv").open("w", encoding="utf-8-sig", newline="") as out:
+        writer = csv.writer(out)
+        writer.writerow(["view", "run", "frames", "fps", "median_ms", "p95_ms", *COUNTERS[1:-2],
+                         "cut_max_ms", "cut_game_max_ms", "cut_render_max_ms", "lod_sum_ms", "rebase_sum_ms"])
+        for name in old:
+            for run, stats in (("before", old), ("after", new)):
+                writer.writerow([name, run, *np.round(stats[name], 4)])
+            print(name, *(f"{key} {old[name][i]:.2f}->{new[name][i]:.2f}"
+                          for key, i in (("FPS", 1), ("cloud", 7), ("water", 9), ("cut", 11))))
+
+
+if __name__ == "__main__":
+    main()

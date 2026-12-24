@@ -90,7 +90,8 @@ namespace
 		Target->bCanCreateUAV = true;
 		Target->AddressX = TA_Wrap;
 		Target->AddressY = TA_Wrap;
-		Target->ClearColor = FLinearColor::Black;
+		// Slope alpha carries foam between frames. Start with none, including on resource recreation.
+		Target->ClearColor = FLinearColor::Transparent;
 		// Sampled as world textures are: trilinear, with the world's anisotropic filtering, so grazing water
 		// keeps its waves instead of smearing them.
 		Target->LODGroup = TEXTUREGROUP_World;
@@ -106,7 +107,6 @@ void UPerihelionOceanSim::Build(TArray<FPerihelionSeaBand>& Bands, const double 
 	Spectra.Reset();
 	Moves.Reset();
 	Slopes.Reset();
-	Foams.Reset();
 	GravityMs2 = Gravity;
 	const int32 Count = FMath::Min(Bands.Num(), MaxCascades);
 	if (Count == 0)
@@ -227,9 +227,10 @@ void UPerihelionOceanSim::Build(TArray<FPerihelionSeaBand>& Bands, const double 
 		}
 		Spectrum->UpdateResource();
 		Spectra.Add(Spectrum);
-		Moves.Add(MakeTarget(this, true));
+		// SEA_BANDS_CODE reads displacement only with SampleLevel(..., 0). The pixel
+		// shader still needs every mip of slope, slope variance and foam.
+		Moves.Add(MakeTarget(this, false));
 		Slopes.Add(MakeTarget(this, true));
-		Foams.Add(MakeTarget(this, false));
 		Cascades.Add({Band.PatchM, Band.Choppiness});
 
 		// The game's copy: the strongest waves, as (kx, kz, omega, Re A, Im A).
@@ -289,7 +290,6 @@ void UPerihelionOceanSim::Simulate(const double TimeS, const float DeltaS)
 		FTextureResource* Spectrum;
 		FTextureResource* Move;
 		FTextureResource* Slope;
-		FTextureResource* Foam;
 		float PatchM, Choppiness;
 	};
 	TArray<FJob> Jobs;
@@ -298,10 +298,9 @@ void UPerihelionOceanSim::Simulate(const double TimeS, const float DeltaS)
 		FTextureResource* Spectrum = Spectra[C] ? Spectra[C]->GetResource() : nullptr;
 		FTextureResource* Move = Moves[C] ? Moves[C]->GetResource() : nullptr;
 		FTextureResource* Slope = Slopes[C] ? Slopes[C]->GetResource() : nullptr;
-		FTextureResource* Foam = Foams[C] ? Foams[C]->GetResource() : nullptr;
-		if (Spectrum && Move && Slope && Foam)
+		if (Spectrum && Move && Slope)
 		{
-			Jobs.Add({Spectrum, Move, Slope, Foam, Cascades[C].PatchM, Cascades[C].Choppiness});
+			Jobs.Add({Spectrum, Move, Slope, Cascades[C].PatchM, Cascades[C].Choppiness});
 		}
 	}
 	FPerihelionOceanFrame Frame;
@@ -318,10 +317,9 @@ void UPerihelionOceanSim::Simulate(const double TimeS, const float DeltaS)
 			Cascade.Spectrum = Job.Spectrum->GetTextureRHI();
 			Cascade.Move = Job.Move->GetTextureRHI();
 			Cascade.Slope = Job.Slope->GetTextureRHI();
-			Cascade.Foam = Job.Foam->GetTextureRHI();
 			Cascade.PatchM = Job.PatchM;
 			Cascade.Choppiness = Job.Choppiness;
-			if (Cascade.Spectrum && Cascade.Move && Cascade.Slope && Cascade.Foam)
+			if (Cascade.Spectrum && Cascade.Move && Cascade.Slope)
 			{
 				Cascades.Add(Cascade);
 			}

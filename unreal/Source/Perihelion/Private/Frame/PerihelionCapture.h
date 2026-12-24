@@ -18,6 +18,7 @@
 #include "Player/PerihelionPlayer.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "RenderTimer.h"
 #include "RHI.h"
 #include "ShaderCompiler.h"
@@ -410,6 +411,7 @@ private:
 		const FShot& Shot = Shots[ShotIndex];
 		if (!bShotStarted)
 		{
+			CSV_EVENT_GLOBAL_NOLOG(TEXT("View:%s"), *Shot.Name);
 			bShotStarted = true;
 			bShotRequested = false;
 			ShotClock = 0.f;
@@ -450,7 +452,11 @@ private:
 				UE_LOG(LogTemp, Display, TEXT("PerihelionShot: %s at time %.0f s, sun elevation %.1f deg, tide %+.1f m"), *Shot.Name, Shot.Time, Elevation,
 					Near ? Near->TideM(Eye) : 0.0);
 			}
-			FScreenshotRequest::RequestScreenshot(Path, false, false, false, FIntRect(), true);
+			// Preserve the same camera schedule without a synchronous GPU readback during profiling.
+			if (!FParse::Param(FCommandLine::Get(), TEXT("PerihelionNoReadback")))
+			{
+				FScreenshotRequest::RequestScreenshot(Path, false, false, false, FIntRect(), true);
+			}
 		}
 		if (bShotRequested && ShotClock > Wait + 0.6f)
 		{

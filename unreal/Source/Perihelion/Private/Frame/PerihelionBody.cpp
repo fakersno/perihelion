@@ -3,6 +3,9 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Kismet/KismetMaterialLibrary.h"
@@ -59,6 +62,10 @@ void APerihelionBody::OnConstruction(const FTransform& Transform)
 
 void APerihelionBody::Rebuild()
 {
+	DetailedSurface = nullptr;
+	OrbitalSurface = nullptr;
+	GlobeSurface = nullptr;
+	SurfaceChunks.Reset();
 	TArray<UActorComponent*> Old = GetComponentsByTag(UActorComponent::StaticClass(), GeneratedTag);
 	for (UActorComponent* Component : Old)
 	{
@@ -91,6 +98,7 @@ void APerihelionBody::Rebuild()
 	if (Definition->TerrainMesh)
 	{
 		UStaticMeshComponent* Terrain = AddGenerated<UStaticMeshComponent>(this, Root, TEXT("Terrain"));
+		GlobeSurface = Terrain;
 		Terrain->SetStaticMesh(Definition->TerrainMesh);
 		Terrain->SetRelativeScale3D(FVector(Definition->TerrainMeshScale));
 		// A star lights the world; it must not shadow it or be lit by its own light.
@@ -182,15 +190,26 @@ void APerihelionBody::Rebuild()
 	// use the masked material (TerrainFarMaterial); every other chunk stays opaque Nanite.
 	const bool bGroundGrid = UPerihelionGroundSurfaceComponent::Wanted(Definition) && !Definition->TerrainChunks.IsEmpty();
 	TerrainInstance = bGroundGrid ? UMaterialInstanceDynamic::Create(Definition->TerrainFarMaterial, this) : nullptr;
-	TArray<TObjectPtr<UStaticMeshComponent>> ChunkComponents;
-	ChunkComponents.Reserve(Definition->TerrainChunks.Num());
+	if (GetWorld()->IsGameWorld() && Definition->OrbitalTerrain && !Definition->TerrainChunks.IsEmpty()
+		&& Surface && !FParse::Param(FCommandLine::Get(), TEXT("PerihelionFullTerrain")))
+	{
+		DetailedSurface = AddGenerated<USceneComponent>(this, Root, TEXT("DetailedSurface"));
+		OrbitalSurface = AddGenerated<UStaticMeshComponent>(this, Root, TEXT("OrbitalSurface"));
+		OrbitalSurface->SetVisibility(false);
+		OrbitalSurface->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		OrbitalSurface->SetCanEverAffectNavigation(false);
+		OrbitalSurface->SetStaticMesh(Definition->OrbitalTerrain);
+		OrbitalSurface->SetMaterial(0, Surface);
+		OrbitalSurface->SetDefaultCustomPrimitiveDataFloat(0, FPerihelionTerrain::ReliefIsGeometry() ? 1.f : 0.55f);
+	}
+	SurfaceChunks.Reserve(Definition->TerrainChunks.Num());
 	for (UStaticMesh* Chunk : Definition->TerrainChunks)
 	{
 		if (!Chunk)
 		{
 			continue;
 		}
-		UStaticMeshComponent* Piece = AddGenerated<UStaticMeshComponent>(this, Root, TEXT("TerrainChunk"));
+		UStaticMeshComponent* Piece = AddGenerated<UStaticMeshComponent>(this, DetailedSurface ? DetailedSurface.Get() : Root.Get(), TEXT("TerrainChunk"));
 		Piece->SetStaticMesh(Chunk);
 		if (Definition->TerrainMaterial)
 		{
@@ -207,9 +226,9 @@ void APerihelionBody::Rebuild()
 		// The terrain material's ReliefShade: full where its relief is geometry, gentler where
 		// (on the Mac, in play) it is only shading.
 		Piece->SetDefaultCustomPrimitiveDataFloat(0, FPerihelionTerrain::ReliefIsGeometry() ? 1.f : 0.55f);
-		ChunkComponents.Add(Piece);
+		SurfaceChunks.Add(Piece);
 	}
-	GroundSurface->Configure(bGroundGrid ? Definition.Get() : nullptr, TerrainInstance, MoveTemp(ChunkComponents));
+	GroundSurface->Configure(bGroundGrid ? Definition.Get() : nullptr, TerrainInstance, SurfaceChunks);
 	for (UStaticMesh* Chunk : Definition->CollisionChunks)
 	{
 		if (!Chunk)
@@ -313,32 +332,70 @@ bool APerihelionBody::GroundReady() const
 	return GroundCover->IsSettled() && GroundCoverFar->IsSettled() && (!bNeedsPatch || GroundPatch->IsBuilt());
 }
 
+void APerihelionBody::UpdateTerrainView(double DistanceCm, double TanHalfFov, bool bParkOnly)
+{
+	if (!OrbitalSurface || !DetailedSurface)
+	{
+		return;
+	}
+	// Hysteresis in both range and apparent diameter. A narrow lens needs the
+	// full surface earlier. Never switch within reach of the near-ground grid.
+	const bool bWasFar = OrbitalSurface->IsVisible();
+	const double Radius = RadiusCm();
+	const bool bFar = DistanceCm > Radius * (bWasFar ? 10.0 : 13.0)
+		&& DistanceCm * TanHalfFov > Radius * (bWasFar ? 6.0 : 8.0);
+	if (bWasFar == bFar || (bParkOnly && !bFar))
+	{
+		return;
+	}
+	CSV_SCOPED_TIMING_STAT_GLOBAL(PlanetLOD);
+	// Hiding alone still propagates every orbit update through thousands of
+	// components. Park only the non-colliding mesh subtree while out of use.
+	if (bFar)
+	{
+		DetailedSurface->SetVisibility(false, true);
+		DetailedSurface->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+	}
+	else
+	{
+		DetailedSurface->AttachToComponent(Root, FAttachmentTransformRules::SnapToTargetIncludingScale);
+		DetailedSurface->SetVisibility(true, true);
+	}
+	OrbitalSurface->SetVisibility(bFar);
+	UE_LOG(LogTemp, Display, TEXT("Perihelion terrain: %s %s (%d chunks)"),
+		*BodyId().ToString(), bFar ? TEXT("orbital") : TEXT("detail"), Definition->TerrainChunks.Num());
+}
+
 void APerihelionBody::SetCastsShadows(const bool bCast)
 {
 	if (!Definition || Definition->bIsStar)
 	{
 		return;
 	}
-	TInlineComponentArray<UStaticMeshComponent*> Pieces(this);
-	for (UStaticMeshComponent* Piece : Pieces)
+	if (GlobeSurface)
 	{
-		if (Piece->GetStaticMesh() && (Piece->GetStaticMesh() == Definition->TerrainMesh || Definition->TerrainChunks.Contains(Piece->GetStaticMesh())))
-		{
-			Piece->SetCastShadow(bCast);
-		}
+		GlobeSurface->SetCastShadow(bCast);
+	}
+	if (OrbitalSurface)
+	{
+		OrbitalSurface->SetCastShadow(bCast);
+	}
+	for (UStaticMeshComponent* Piece : SurfaceChunks)
+	{
+		Piece->SetCastShadow(bCast);
 	}
 }
 
 void APerihelionBody::ReliefChanged()
 {
 	const float ReliefShade = FPerihelionTerrain::ReliefIsGeometry() ? 1.f : 0.55f;
-	TInlineComponentArray<UStaticMeshComponent*> Pieces(this);
-	for (UStaticMeshComponent* Piece : Pieces)
+	if (OrbitalSurface)
 	{
-		if (Definition && Definition->TerrainChunks.Contains(Piece->GetStaticMesh()))
-		{
-			Piece->SetCustomPrimitiveDataFloat(0, ReliefShade);
-		}
+		OrbitalSurface->SetCustomPrimitiveDataFloat(0, ReliefShade);
+	}
+	for (UStaticMeshComponent* Piece : SurfaceChunks)
+	{
+		Piece->SetCustomPrimitiveDataFloat(0, ReliefShade);
 	}
 	// What grows on the ground stands at the relief's height: grow it again.
 	GroundCover->Regrow();

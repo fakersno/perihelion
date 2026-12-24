@@ -27,6 +27,8 @@ public:
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Perihelion")
 	void Rebuild();
 	void UpdateGlobeLight(const FVector& ToStar);
+	/** Switch only the render surface. The frame, riders and collision always follow Root. */
+	void UpdateTerrainView(double DistanceCm, double TanHalfFov, bool bParkOnly = false);
 
 	/** Points the tidal bulge: the direction to the tide-raising body, in this body's own space. */
 	void SetTide(const FVector& LocalDirection);
@@ -64,6 +66,12 @@ protected:
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Perihelion")
 	TObjectPtr<USceneComponent> Root;
+
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> DetailedSurface;
+	UPROPERTY(Transient) TObjectPtr<class UStaticMeshComponent> OrbitalSurface;
+	/** Exact render components, excluding scatter and collision even when a mesh is shared. */
+	UPROPERTY(Transient) TArray<TObjectPtr<class UStaticMeshComponent>> SurfaceChunks;
+	UPROPERTY(Transient) TObjectPtr<class UStaticMeshComponent> GlobeSurface;
 
 	UPROPERTY(VisibleAnywhere, Category = "Perihelion")
 	TObjectPtr<UPerihelionGroundCoverComponent> GroundCover;

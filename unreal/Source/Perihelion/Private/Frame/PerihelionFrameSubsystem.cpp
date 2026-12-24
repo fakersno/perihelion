@@ -2,6 +2,9 @@
 
 #include "Frame/PerihelionBody.h"
 #include "Frame/PerihelionBodyDefinition.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "SimulationMath.h"
 
 namespace
@@ -168,6 +171,7 @@ FVector UPerihelionFrameSubsystem::PointVelocity(const APerihelionBody* Body, co
 
 void UPerihelionFrameSubsystem::ChangeReference(APerihelionBody* NewReference)
 {
+	CSV_SCOPED_TIMING_STAT_GLOBAL(PlanetRebase);
 	APerihelionBody* OldReference = Reference.Get();
 	if (NewReference == OldReference)
 	{
@@ -397,11 +401,36 @@ void UPerihelionFrameSubsystem::Tick(float DeltaTime)
 		{
 			Wanted = Current;
 		}
+		const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+		const double TanHalfFov = Camera ? FMath::Tan(FMath::DegreesToRadians(0.5 * Camera->GetFOVAngle())) : 1.0;
 		if (Wanted != Current)
 		{
+			// Detach outgoing detail before moving the whole system, and attach
+			// incoming detail only after its root has reached the new origin.
+			for (APerihelionBody* Body : Bodies)
+			{
+				Body->UpdateTerrainView(FVector::Dist(At, Body->GetActorLocation()), TanHalfFov, true);
+			}
 			ChangeReference(Wanted);
-			return;
+			// A detached camera supplies its new pose on its next tick. Keep the
+			// orbital surface visible until then, instead of creating all incoming
+			// proxies during the same scene update as the outgoing removals.
+			// Riders already have their rebased pose and must see full detail now.
+			if (!Cast<IPerihelionFrameRider>(Watcher))
+			{
+				return;
+			}
 		}
+		else
+		{
+			ApplyPoses();
+		}
+		const FVector Eye = Watcher->GetActorLocation();
+		for (APerihelionBody* Body : Bodies)
+		{
+			Body->UpdateTerrainView(FVector::Dist(Eye, Body->GetActorLocation()), TanHalfFov);
+		}
+		return;
 	}
 	ApplyPoses();
 }

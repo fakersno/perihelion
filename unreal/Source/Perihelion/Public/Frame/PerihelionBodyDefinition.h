@@ -292,6 +292,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Built") TObjectPtr<UStaticMesh> TerrainMesh;
 	/** Built terrain: Nanite chunks that tile the globe. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Built") TArray<TObjectPtr<UStaticMesh>> TerrainChunks;
+	/** Whole-body Nanite surface for distant views. Optional for existing definitions. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Built") TObjectPtr<UStaticMesh> OrbitalTerrain;
 	/** Uniform scale applied to TerrainMesh (1 for built terrain; stars use a unit sphere scaled to their radius). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Built") double TerrainMeshScale = 1.0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Built") TArray<TObjectPtr<UStaticMesh>> CollisionChunks;

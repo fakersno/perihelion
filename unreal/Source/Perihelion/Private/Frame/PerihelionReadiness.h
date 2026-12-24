@@ -37,7 +37,8 @@ public:
 #if WITH_EDITOR
 		Assets = FAssetCompilingManager::Get().GetNumRemainingAssets();
 #endif
-		const int32 Textures = IStreamingManager::Get().GetTextureStreamingManager().GetNumWantingResources();
+		const int32 Textures = IStreamingManager::Get().IsTextureStreamingEnabled()
+			? IStreamingManager::Get().GetTextureStreamingManager().GetNumWantingResources() : 0;
 		const bool bBusy = Shaders > 0 || Assets > 0 || Textures > 8;
 		if (bBusy)
 		{

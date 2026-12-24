@@ -71,7 +71,6 @@ namespace
 			SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, FieldB)
 			SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, MoveOut)
 			SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, SlopeOut)
-			SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, FoamState)
 			SHADER_PARAMETER(float, DeltaS)
 			SHADER_PARAMETER(float, FoamStart)
 			SHADER_PARAMETER(float, FoamFull)
@@ -114,14 +113,13 @@ void PerihelionRenderOcean(FRHICommandListImmediate& RHICmdList, const ERHIFeatu
 	for (int32 Index = 0; Index < Cascades.Num(); ++Index)
 	{
 		const FPerihelionOceanCascadeRHI& Cascade = Cascades[Index];
-		if (!Cascade.Spectrum || !Cascade.Move || !Cascade.Slope || !Cascade.Foam)
+		if (!Cascade.Spectrum || !Cascade.Move || !Cascade.Slope)
 		{
 			continue;
 		}
 		FRDGTextureRef H0 = RegisterExternalTexture(GraphBuilder, Cascade.Spectrum, TEXT("PerihelionOcean.H0"));
 		FRDGTextureRef Move = RegisterExternalTexture(GraphBuilder, Cascade.Move, TEXT("PerihelionOcean.Move"));
 		FRDGTextureRef Slope = RegisterExternalTexture(GraphBuilder, Cascade.Slope, TEXT("PerihelionOcean.Slope"));
-		FRDGTextureRef Foam = RegisterExternalTexture(GraphBuilder, Cascade.Foam, TEXT("PerihelionOcean.Foam"));
 		FRDGTextureRef SpecA = GraphBuilder.CreateTexture(WorkDesc, TEXT("PerihelionOcean.SpecA"));
 		FRDGTextureRef SpecB = GraphBuilder.CreateTexture(WorkDesc, TEXT("PerihelionOcean.SpecB"));
 
@@ -151,7 +149,6 @@ void PerihelionRenderOcean(FRHICommandListImmediate& RHICmdList, const ERHIFeatu
 			P->FieldB = SpecB;
 			P->MoveOut = GraphBuilder.CreateUAV(FRDGTextureUAVDesc(Move, 0));
 			P->SlopeOut = GraphBuilder.CreateUAV(FRDGTextureUAVDesc(Slope, 0));
-			P->FoamState = GraphBuilder.CreateUAV(Foam);
 			P->DeltaS = Frame.DeltaS;
 			P->FoamStart = Frame.FoamStart;
 			P->FoamFull = Frame.FoamFull;
@@ -165,10 +162,6 @@ void PerihelionRenderOcean(FRHICommandListImmediate& RHICmdList, const ERHIFeatu
 		Mips.Filter = SF_Bilinear;
 		Mips.AddressU = AM_Wrap;
 		Mips.AddressV = AM_Wrap;
-		if (Move->Desc.NumMips > 1)
-		{
-			FGenerateMips::Execute(GraphBuilder, FeatureLevel, Move, Mips);
-		}
 		if (Slope->Desc.NumMips > 1)
 		{
 			FGenerateMips::Execute(GraphBuilder, FeatureLevel, Slope, Mips);

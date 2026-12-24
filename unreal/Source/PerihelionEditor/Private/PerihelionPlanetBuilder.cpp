@@ -423,9 +423,57 @@ bool UPerihelionPlanetBuilder::BuildTerrain(UPerihelionBodyDefinition* Definitio
 	Definition->TerrainMesh = nullptr;
 	Definition->TerrainChunks = Visible;
 	Definition->CollisionChunks = Colliders;
+	Definition->OrbitalTerrain = nullptr;
+	if (!BuildOrbitalTerrain(Definition, PackageFolder))
+	{
+		return false;
+	}
 	Definition->MarkPackageDirty();
 	UE_LOG(LogTemp, Display, TEXT("Perihelion planet builder: %s: %d vertices, %d triangles in %d visible chunks, %d collision chunks, heights %.1f..%.1f m, %.1f s"),
 		*Name, PointCount, VisibleTriangles, Visible.Num(), Colliders.Num(), MinHeight, MaxHeight, FPlatformTime::Seconds() - StartSeconds);
+	return true;
+}
+
+bool UPerihelionPlanetBuilder::BuildOrbitalTerrain(UPerihelionBodyDefinition* Definition, const FString& PackageFolder)
+{
+	if (!Definition || Definition->TerrainChunks.IsEmpty() || PackageFolder.IsEmpty())
+	{
+		return false;
+	}
+	// Use the same cube projection, vertex channels, normals and height range as
+	// the near surface. Nanite reduces the single mesh further at stellar distances.
+	const UPerihelionBodyDefinition& D = *Definition;
+	const int32 N = FMath::Clamp(D.Terrain.FaceResolution, 8, 128);
+	const int32 Row = N + 1;
+	FBuiltMesh Surface;
+	Surface.Vertices.SetNumUninitialized(6 * Row * Row);
+	ParallelFor(Surface.Vertices.Num(), [&](int32 Index)
+	{
+		const int32 F = Index / (Row * Row);
+		const FIntVector Key = CubeKey(Faces[F], Index % Row, (Index / Row) % Row, N);
+		Surface.Vertices[Index] = Evaluate(D, DirectionOf(Key, N), D.TerrainMinM, D.TerrainMaxM);
+	});
+	Surface.Triangles.Reserve(12 * N * N);
+	for (int32 F = 0; F < 6; ++F)
+	{
+		for (int32 J = 0; J < N; ++J)
+		{
+			for (int32 I = 0; I < N; ++I)
+			{
+				const int32 Base = (F * Row + J) * Row + I;
+				AddQuad(Surface, Base, Base + 1, Base + Row + 1, Base + Row);
+			}
+		}
+	}
+	UStaticMesh* Mesh = PrepareStaticMesh(PackageFolder / TEXT("Terrain"),
+		FString::Printf(TEXT("SM_%s_Orbital"), *D.BodyId.ToString()), ToMeshDescription(Surface), true, false);
+	if (!Mesh || !BuildAndSave({Mesh}))
+	{
+		return false;
+	}
+	Definition->Modify();
+	Definition->OrbitalTerrain = Mesh;
+	Definition->MarkPackageDirty();
 	return true;
 }
 

@@ -1,5 +1,28 @@
 # Alabaster 海岸与峡谷回归
 
+## System 性能与画面回归
+
+在已有本地资产的工程中编译编辑器模块。用独立编辑器进程的 `-ExecutePythonScript` 依次运行
+`unreal/Tools/build_orbital.py` 和 `unreal/Tools/upgrade_planet_shading.py`，补齐远景网格并更新云、水材质。
+海洋计算着色器和相应 C++ 模块需同步更新。运行 `Tests/planet_assets.py` 时加
+`-PlanetIsolatedQA -PlanetOrbitalQA -PlanetShadingQA` 可检查生成结果。
+
+从 `unreal` 目录运行以下脚本。每次指定一个新目录名。新旧两次采样使用各自的二进制、着色器与材质，
+其余地图、机位、时间、天气和渲染配置保持一致。示例中的 `before` 与 `after` 分别在更新前后执行。
+
+```powershell
+./Tests/planet_profile.ps1 before -Sweep -NoReadback -Weather overcast
+./Tests/planet_profile.ps1 after -Sweep -NoReadback -Weather overcast
+python Tests/planet_sweep.py before after
+```
+
+脚本在 `Saved/PlanetQA/after` 输出对比 CSV。按相机切换标记统计前 500 毫秒的最长帧，另取切入后
+1.1 至 3.25 秒计算稳定帧率和 GPU 各阶段耗时中位数。建议对调顺序复测并记录后台 GPU 负载。
+两次都将 `-NoReadback` 换成 `-LockTime` 可使用相同的随机种子和模拟步长检查画面，结果见 `index.html`。
+无渲染的 `-Cpu` 仅用于运行逻辑检查。单独评估远景网格时使用原有的 `-Legacy` 和 `planet_profile.py`。
+
+## 海岸与峡谷
+
 下图来自 UE 的 PerihelionCapture，左侧为第一阶段基线，右侧为更新后的实机画面。两轮使用同一张 Alabaster 地图、相同相机参数与起始时间、晴天、800 × 660、关闭硬件光追。水波和曝光会随帧变化。
 
 | 机位 | 更新前 | 更新后 |
