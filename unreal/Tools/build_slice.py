@@ -10,9 +10,14 @@ import pathlib
 import math
 import os
 import random
+import sys
 from pathlib import Path
 
 import unreal
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from planet_registry import system_bodies, sync_bodies
 
 PROJECT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
 SOURCE = PROJECT / "SourceAssets/polyhaven/textures"
@@ -1247,7 +1252,7 @@ def near_ground_code():
                                                         MORPH_TO=_hlsl(cells - 4.0))
 
 
-def world_parameters():
+def world_parameters(suffix=""):
     """Numbers that every material of a world can read while the game runs (a material parameter collection).
 
     MoonTide: the way to the tide-raising moon in the planet's own space and, in w, the tide's amplitude in
@@ -1255,11 +1260,13 @@ def world_parameters():
     is made once and then kept, entries only ever added: materials find an entry by an id it is given when
     made, and a new collection would leave every material built before it reading nothing.
     """
-    path = f"{ROOT}/Materials/MPC_World"
+    # Keep the original package for Dawnhollow. Other worlds have their own local moon direction.
+    asset_name = "MPC_World" + suffix
+    path = f"{ROOT}/Materials/{asset_name}"
     if ASSETS.does_asset_exist(path):
         collection = ASSETS.load_asset(path)
     else:
-        collection = TOOLS.create_asset("MPC_World", f"{ROOT}/Materials", unreal.MaterialParameterCollection,
+        collection = TOOLS.create_asset(asset_name, f"{ROOT}/Materials", unreal.MaterialParameterCollection,
                                         unreal.MaterialParameterCollectionFactoryNew())
     entries = list(collection.get_editor_property("vector_parameters"))
     names = [str(e.get_editor_property("parameter_name")) for e in entries]
@@ -1278,9 +1285,43 @@ def world_parameters():
     return collection
 
 
+def alabaster_surface(code):
+    """Use the same radial beds on the close grid and the Nanite chunks."""
+    return code.replace("return col;", r"""
+float slab = smoothstep(0.66,0.84,up.x);
+float bedHeight = alt + dot(up,float3(0.0,-9.0,-56.5)) + 7.0*sin(up.y*6.1) + (driftC-0.5)*2.6;
+float lamina = sin(bedHeight*1.47 + 1.9*driftB) * (1.0-smoothstep(0.6,2.1,fwidth(bedHeight)));
+float cycle = bedHeight * (6.2831853/29.0);
+float chalk = smoothstep(0.12,0.96,cos(cycle)+0.18*lamina);
+float marl = smoothstep(0.14,0.97,-cos(cycle*0.5+0.43));
+float faceWeight = slab * wRock * smoothstep(0.25,0.68,slope);
+float3 pigment = lerp(float3(1.14,0.96,0.79),float3(1.08,0.63,0.40),marl);
+pigment = lerp(pigment,float3(1.94,1.77,1.51),chalk);
+col *= lerp(1.0, pigment*(1.0+0.085*lamina),faceWeight);
+// Iron-rich gravel at the foot of the cliff, washed pale at the waterline.
+float silt = slab*wSand*(1.0-smoothstep(16.0,58.0,alt))*smoothstep(0.4,4.0,alt);
+col *= lerp(1.0,float3(0.78,0.64,0.49),silt*smoothstep(0.12,0.69,0.6*driftB+0.4*driftC));
+return col;""")
+
+
+def alabaster_water(code):
+    """Shallow carbonate shelf with submerged patch reefs; keep deep water and local refraction."""
+    return code.replace("float painted = smoothstep(FarStart, FarEnd, dM);", r"""
+float bank = smoothstep(0.75,0.91,dot(up,float3(-0.723035,0.641402,0.256561)));
+float shoal = (1.0-smoothstep(7.0,31.0,depth))*bank;
+float flecks = Sea.Patches(Swell,SwellSampler,184.0,0.0)*0.63 + Sea.Patches(Chop,ChopSampler,53.0,0.0)*0.37;
+float coral = smoothstep(0.48,0.74,flecks) * (1.0-smoothstep(5.0,12.0,depth));
+float3 lagoon = lerp(float3(0.052,0.235,0.213),float3(0.003,0.054,0.087),smoothstep(0.0,17.0,depth));
+lagoon *= lerp(1.0,float3(0.37,0.52,0.42),coral);
+water = lerp(water,lagoon,shoal);
+float painted = smoothstep(FarStart, FarEnd, dM);
+painted = lerp(painted,smoothstep(190.0,1800.0,dM),shoal*smoothstep(0.0,2.0,depth));
+""")
+
+
 def make_planet_material(name, layers, far_layers, tiling_m=3.2, rock_start=0.16, snow_line_m=420.0, colours=None, wetness=1.0,
                          mid_tiling_m=64.0, far_tiling_m=420.0, far_relief=1.6, micro_relief=1.0, attributes=None,
-                         variant=None, land=None):
+                         variant=None, land=None, world_suffix=""):
     """variant: None, the ground as the terrain chunks draw it; "far", the same with a hole cut where the near
     ground lies (GROUND_HOLE_CODE); "near", the near ground's grid (NEAR_GROUND_CODE; land: the terrain's
     heights from terrain_heights()).
@@ -1297,6 +1338,11 @@ def make_planet_material(name, layers, far_layers, tiling_m=3.2, rock_start=0.16
     stamp = stamp_of("planet-v26", DISPLACE_FADE_PX, PLANET_CODE, layers, far_layers, tiling_m, rock_start, snow_line_m, colours, wetness,
                      mid_tiling_m, far_tiling_m, far_relief, micro_relief, DISPLACE_CODE, attributes,
                      *(() if not variant else ("ground-v10", variant, land, GROUND_GRID, NEAR_GROUND_CODE, GROUND_HOLE_CODE, NEAR_PIXEL_CODE)))
+    pixels = NEAR_PIXEL_CODE if variant == "near" else PLANET_CODE
+    if world_suffix == "_Alabaster":
+        pixels = alabaster_surface(pixels)
+    if world_suffix:
+        stamp = stamp_of(stamp, world_suffix, pixels)
     kept = unchanged(path, stamp)
     if kept:
         return kept
@@ -1356,7 +1402,7 @@ def make_planet_material(name, layers, far_layers, tiling_m=3.2, rock_start=0.16
             heights.append((f"{layer.title()}{prefix}H", node, ""))
     # Where the moon is and how high it raises the sea, from the game, for every piece of ground at once.
     tide = expr(unreal.MaterialExpressionCollectionParameter)
-    tide.set_editor_property("collection", world_parameters())
+    tide.set_editor_property("collection", world_parameters(world_suffix))
     tide.set_editor_property("parameter_name", "MoonTide")
     # Per piece of terrain, from the game (APerihelionBody): 1 while the relief is geometry.
     relief_shade = scalar("ReliefShade", 1.0)
@@ -1495,7 +1541,7 @@ def make_planet_material(name, layers, far_layers, tiling_m=3.2, rock_start=0.16
     custom.set_editor_property("inputs", inputs)
     custom.set_editor_property("additional_outputs", outputs)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-    custom.set_editor_property("code", PLANET_CODE if variant != "near" else NEAR_PIXEL_CODE)
+    custom.set_editor_property("code", pixels)
     for input_name, node, pin in sources:
         if not connect(node, pin, custom, input_name):
             raise RuntimeError(f"{name}: could not connect {input_name}")
@@ -1876,25 +1922,44 @@ return 0.255 * lerp(1.0, sunlit, distant);
 """
 
 
-def connect_ocean_specular(material, local_pos, distance):
-    sun = EDIT.create_material_expression(material, unreal.MaterialExpressionSkyAtmosphereLightDirection, -700, 480)
-    sun_local = EDIT.create_material_expression(material, unreal.MaterialExpressionTransform, -500, 480)
-    sun_local.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
-    sun_local.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
-    connect(sun, "", sun_local, "")
-    specular = EDIT.create_material_expression(material, unreal.MaterialExpressionCustom, -300, 480)
-    sources = (("P", local_pos), ("Dist", distance), ("SunLocal", sun_local))
+OCEAN_SCATTER_CODE = r"""
+// Single Layer Water gates direct in-scattering with a shadow map. At a planet's
+// horizon the last lit texel still scatters at full strength. Fade the incident
+// light before that edge using the smooth radial normal, independent of waves.
+float elevation = dot(normalize(P), normalize(SunLocal));
+float grazing = smoothstep(0.0, 0.22, elevation);
+float distant = smoothstep(500.0, 1500.0, Dist * 0.01);
+return ScatterRGB.rgb * lerp(1.0, grazing, distant);
+"""
+
+
+def ocean_response(material, sources, code, output_type, y):
+    node = EDIT.create_material_expression(material, unreal.MaterialExpressionCustom, -300, y)
     inputs = []
     for name, _ in sources:
         entry = unreal.CustomInput()
         entry.set_editor_property("input_name", name)
         inputs.append(entry)
-    specular.set_editor_property("inputs", inputs)
-    specular.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    specular.set_editor_property("code", OCEAN_SPECULAR_CODE)
-    for name, node in sources:
-        connect(node, "", specular, name)
+    node.set_editor_property("inputs", inputs)
+    node.set_editor_property("output_type", output_type)
+    node.set_editor_property("code", code)
+    for name, source in sources:
+        connect(source, "", node, name)
+    return node
+
+
+def connect_ocean_lighting(material, local_pos, distance, scatter, body):
+    sun = EDIT.create_material_expression(material, unreal.MaterialExpressionSkyAtmosphereLightDirection, -700, 480)
+    sun_local = EDIT.create_material_expression(material, unreal.MaterialExpressionTransform, -500, 480)
+    sun_local.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
+    sun_local.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
+    connect(sun, "", sun_local, "")
+    sources = (("P", local_pos), ("Dist", distance), ("SunLocal", sun_local))
+    specular = ocean_response(material, sources, OCEAN_SPECULAR_CODE, unreal.CustomMaterialOutputType.CMOT_FLOAT1, 480)
     connect_property(specular, "", unreal.MaterialProperty.MP_SPECULAR)
+    scattering = ocean_response(material, sources + (("ScatterRGB", scatter),), OCEAN_SCATTER_CODE,
+                                unreal.CustomMaterialOutputType.CMOT_FLOAT3, 800)
+    connect(scattering, "", body, "ScatteringCoefficients")
 
 
 def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
@@ -1910,13 +1975,15 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
     waves = water_maps()
     sea = sea_bands()
     code = near_ocean_code(sea) if variant == "near" else ocean_code()
+    if suffix == "_Alabaster":
+        code = alabaster_water(code)
     if variant == "sea":
-        stamp = stamp_of("ocean-v23", code, OCEAN_SPECULAR_CODE, depth_map.get_path_name(), waves, SEA_CASCADES, SEA_GAINS)
+        stamp = stamp_of("ocean-v23", code, OCEAN_SPECULAR_CODE, OCEAN_SCATTER_CODE, depth_map.get_path_name(), waves, SEA_CASCADES, SEA_GAINS)
     else:
-        stamp = stamp_of(f"ocean-{variant}-v6", code, OCEAN_SPECULAR_CODE, sea_grid_code(sea) if variant == "near" else SEA_HOLE_CODE,
+        stamp = stamp_of(f"ocean-{variant}-v6", code, OCEAN_SPECULAR_CODE, OCEAN_SCATTER_CODE, sea_grid_code(sea) if variant == "near" else SEA_HOLE_CODE,
                          depth_map.get_path_name(), waves, SEA_CASCADES, SEA_GAINS)
     if suffix:
-        stamp = stamp_of(stamp, radius_m)
+        stamp = stamp_of(stamp, radius_m, suffix)
     kept = unchanged(path, stamp)
     if kept:
         return kept
@@ -1981,7 +2048,7 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
         node.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
         wave_nodes[key] = node
     sky_state = expr(unreal.MaterialExpressionCollectionParameter)
-    sky_state.set_editor_property("collection", world_parameters())
+    sky_state.set_editor_property("collection", world_parameters(suffix))
     sky_state.set_editor_property("parameter_name", "SkyState")
     sources = [
         ("P", local_pos), ("Dist", distance), ("Time", expr(unreal.MaterialExpressionTime)),
@@ -2081,7 +2148,6 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
     connect_property(custom, "Rough", unreal.MaterialProperty.MP_ROUGHNESS)
     connect_property(custom, "Cover", unreal.MaterialProperty.MP_OPACITY)
     connect_property(custom, "Glow", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    connect_ocean_specular(material, local_pos, distance)
     # The water itself. How far light gets through it, per centimetre: red is gone within a couple
     # of metres, green and blue carry on; a little is scattered back, more of the blue-green. That
     # gives clear shallows over the black sand and a dark, cold body of water further out.
@@ -2093,7 +2159,7 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0):
     # (The research's coastal-shelf numbers, (0.0005, 0.0007, 0.0006) of scattering, made a bright turquoise
     # lagoon: a cold northern sea is a dark teal-blue that gives back a few percent of the light.)
     connect(colour("Absorb", (0.0045, 0.0020, 0.0014)), "", body, "AbsorptionCoefficients")
-    connect(colour("Scatter", (0.00012, 0.00022, 0.00024)), "", body, "ScatteringCoefficients")
+    connect_ocean_lighting(material, local_pos, distance, colour("Scatter", (0.00012, 0.00022, 0.00024)), body)
     # Light is scattered mostly onward: a low sun behind a wave shows green through its crest.
     connect(scalar("PhaseG", 0.3), "", body, "PhaseG")
     if variant == "far":
@@ -4883,12 +4949,7 @@ def build_bodies(materials, dawnhollow, dawn_shape):
             # (After its terrain is in place: the rocks are stood on the baked land.)
             stand_rocks(body, SURFACE_SETS)
         ASSETS.save_loaded_asset(body)
-    bodies = [star, dawnhollow, hush, cinnabar, mercury]
-    for name in ("DA_Nacre", "DA_NacreShard"):
-        path = f"{ROOT}/Bodies/{name}"
-        if ASSETS.does_asset_exist(path):
-            bodies.append(ASSETS.load_asset(path))
-    return bodies
+    return system_bodies(ASSETS, ROOT, [star, dawnhollow, hush, cinnabar, mercury])
 
 
 # --------------------------------------------------------------------------------------- map ---
@@ -4957,16 +5018,12 @@ def build_map(bodies):
     if ASSETS.does_asset_exist(map_path):
         if not levels.load_level(map_path):
             raise RuntimeError("could not load the System map")
-        for actor in actors.get_all_level_actors():
-            if isinstance(actor, (unreal.PerihelionBody, unreal.PerihelionSkyRig, unreal.PlayerStart)):
-                actors.destroy_actor(actor)
     elif not levels.new_level(map_path):
         raise RuntimeError("could not create the System map")
-    for body in bodies:
-        actor = actors.spawn_actor_from_class(unreal.PerihelionBody, unreal.Vector(0, 0, 0))
-        actor.set_actor_label(str(body.get_editor_property("display_name")))
-        actor.set_editor_property("definition", body)
-        actor.rebuild()
+    sync_bodies(unreal, actors, bodies)
+    for actor in actors.get_all_level_actors():
+        if isinstance(actor, (unreal.PerihelionSkyRig, unreal.PlayerStart)):
+            actors.destroy_actor(actor)
     rig = actors.spawn_actor_from_class(unreal.PerihelionSkyRig, unreal.Vector(0, 0, 0))
     rig.set_actor_label("Sky")
     rig.set_editor_property("star_material", STARS)

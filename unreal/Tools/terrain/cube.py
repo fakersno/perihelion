@@ -9,6 +9,7 @@ A height field is an array [6, n+1, n+1] (v index first, then u): grid points, e
 neighbouring faces.
 """
 import math
+from functools import lru_cache
 
 import numpy as np
 from numba import njit, prange
@@ -65,17 +66,53 @@ def sample(field, x, y, z):
     return a * (1 - fv) + b * fv
 
 
-def weld(field):
-    """Makes the copies of each shared edge point agree (their mean), after a pass that wrote to faces separately."""
-    n = field.shape[1] - 1
-    dirs = np.round(directions(n) * 1e6).astype(np.int64)
-    border = np.zeros((6, n + 1, n + 1), bool)
-    border[:, 0, :] = border[:, -1, :] = border[:, :, 0] = border[:, :, -1] = True
-    keys = dirs[border]
-    values = field[border]
-    _, inverse = np.unique(keys, axis=0, return_inverse=True)
+@lru_cache(maxsize=8)
+def edge_indices(n):
+    """Group matching edge and corner samples with integer cube coordinates, O(n) storage."""
+    line = np.arange(n + 1)
+    end = np.full_like(line, n)
+    i = np.concatenate((line, line, np.zeros(n - 1, dtype=int), end[1:-1]))
+    j = np.concatenate((line * 0, end, line[1:-1], line[1:-1]))
+    keys = np.stack([n * normal + (2*i[:, None]-n) * u + (2*j[:, None]-n) * v
+                     for normal, u, v in FACES])
+    _, inverse = np.unique(keys.reshape(-1, 3), axis=0, return_inverse=True)
     inverse = inverse.ravel()
-    total = np.bincount(inverse, weights=values)
-    count = np.bincount(inverse)
-    field[border] = (total / count)[inverse]
+    return j, i, inverse, np.bincount(inverse)
+
+
+def weld(field, *, maximum=False):
+    """Unify shared vertices. Preserve the stronger channel when joining river masks."""
+    j, i, inverse, count = edge_indices(field.shape[1] - 1)
+    values = field[:, j, i].ravel()
+    if maximum:
+        merged = np.full(len(count), -np.inf)
+        np.maximum.at(merged, inverse, values)
+    else:
+        merged = np.bincount(inverse, weights=values) / count
+        if np.issubdtype(field.dtype, np.integer):
+            merged = np.rint(merged)
+    field[:, j, i] = merged[inverse].reshape(6, -1)
     return field
+
+
+def filter_faces(field, radius, operation):
+    """Filter with adjoining faces beyond each edge. The boundary row itself is shared."""
+    n = field.shape[1] - 1
+    if not 0 < radius < n / 2:
+        raise ValueError("Invalid cube filter radius")
+    out = np.empty_like(field)
+    # Project only the halo to the dominant neighbouring face, including corner wedges.
+    coords = np.arange(-radius, n + radius + 1)
+    j, i = np.where((coords[:, None] < 0) | (coords[:, None] > n) |
+                    (coords[None, :] < 0) | (coords[None, :] > n))
+    t = np.tan((coords / n - 0.5) * math.pi / 2)
+    for face, (normal, u, v) in enumerate(FACES):
+        tile = np.pad(field[face], radius)
+        rays = normal + t[i, None] * u + t[j, None] * v
+        other = (rays @ FACES[:, 0].T).argmax(axis=1)
+        local = np.einsum('ijk,ik->ij', FACES[other], rays)
+        uv = (np.arctan2(local[:, 1:], local[:, :1]) * (2 / math.pi) + 0.5) * n
+        x, y = np.rint(uv).astype(np.intp).T
+        tile[j, i] = field[other, y, x]
+        out[face] = operation(tile)[radius:-radius, radius:-radius]
+    return weld(out)

@@ -219,14 +219,14 @@ def earth(body, folder):
         {k: surface(("basalt" if k == "rock" else k) + suffix) for k in ("moss", "field", "sand", "rock", "snow")}
         for suffix in ("", "_far")
     ]
-    opts = dict(rock_start=0.42, snow_line_m=355.0, attributes=(attr, 512))
+    opts = dict(world_suffix="_Earth", rock_start=0.42, snow_line_m=355.0, attributes=(attr, 512))
     planet = terrain_tools.make_planet_material
     configure(
         body,
         terrain_material=planet("M_SolarEarth", *sets, **opts),
         tide_amplitude_m=3,
         tide_body="moon",
-        tide_collection=terrain_tools.world_parameters(),
+        tide_collection=terrain_tools.world_parameters("_Earth"),
         stream_material=library("Stream"),
         aurora_material=library("Aurora"),
     )

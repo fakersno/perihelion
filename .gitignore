@@ -9,6 +9,13 @@
 !/unreal/Tools/build_slice.py
 !/unreal/Tools/build_solar.py
 !/unreal/Tools/build_nacre.py
+!/unreal/Tools/build_alabaster.py
+!/unreal/Tools/build_vesper.py
+!/unreal/Tools/planet_registry.py
+!/unreal/Tests/
+/unreal/Tests/*
+!/unreal/Tests/planet_*.py
+!/unreal/Tests/planet_capture.ps1
 !/unreal/Tools/fetch_polyhaven.py
 !/unreal/Tools/fetch_polyhaven_alpha.py
 !/unreal/Tools/fetch_polyhaven_ids.py

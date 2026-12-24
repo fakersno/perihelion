@@ -16,6 +16,8 @@ import preview
 import world
 
 target = int(sys.argv[1])
+if target not in (256, 512, 1024, 2048):
+    raise ValueError("Supported face resolutions: (256, 512, 1024, 2048)")
 out = sys.argv[2]
 started = time.time()
 rng = np.random.default_rng(7)
@@ -74,18 +76,19 @@ surface, ice = world.ice(dirs, rock, design["kind"])
 flow = np.clip((np.log10(np.maximum(area, 1.0)) - 4.7) / 1.3, 0.0, 1.0) * (surface > 0) * (ice < 0.5)
 # A river is as wide as the water in it: the mask the game draws water and gravel from is spread
 # sideways from the bigger channels, over the floor made for them.
-from scipy import ndimage as _nd
-wide = np.stack([_nd.maximum_filter(face, size=3, mode="nearest") for face in np.where(flow > 0.55, flow, 0.0)])
+from scipy import ndimage
+wide = cube.filter_faces(np.where(flow > 0.55, flow, 0.0), 1,
+                         lambda tile: ndimage.maximum_filter(tile, size=3))
 flow = np.maximum(flow, 0.9 * wide * (floor > 0.55))
 np.savez_compressed(f"{out}/dawnhollow_{target}.npz", height=surface.astype(np.float32), rock=rock.astype(np.float32), area=area.astype(np.float32),
                     floor=floor.astype(np.float32),
                     ice=ice, young=design["young"], hard=design["hard"], kind=design["kind"], base=design["height"])
 # What covers the ground, from the kind of land it is: 0 bare sand and gravel, 0.5 lichened lava,
 # 1 deep moss. Softened so one kind shades into the next, thinner on high and on steep ground.
-from scipy import ndimage
 by_kind = np.array([0.90, 0.72, 1.00, 0.55, 0.00, 0.55, 0.80, 0.12, 0.85], dtype=np.float32)      # world.SHIELD .. world.ISLET
 cover = by_kind[np.clip(design["kind"], 0, 8)]
-cover = np.stack([ndimage.gaussian_filter(face, 6.0 * target / 1024.0, mode="nearest") for face in cover])
+sigma = 6.0 * target / 1024.0
+cover = cube.filter_faces(cover, int(4 * sigma + 0.5), lambda tile: ndimage.gaussian_filter(tile, sigma))
 cover = 0.5 + (cover - 0.5) * np.clip(1.25 - np.maximum(surface, 0.0) / 420.0, 0.2, 1.0)
 cover = np.where(surface < 4.0, np.minimum(cover, 0.5 - 0.5 * np.clip((4.0 - surface) / 4.0, 0, 1)), cover)
 # A valley floor is gravel bars and thin turf close to the river, greener toward its edges.
@@ -103,7 +106,7 @@ with open(f"{out}/dawnhollow_{target}.ephf", "wb") as file:
     file.write(np.array([low, high], dtype="<f4").tobytes())
     file.write(((surface - low) / (high - low) * 65535.0 + 0.5).astype("<u2").tobytes())
     for field in (flow, design["young"], ice, cover):
-        file.write(byte(field).tobytes())
+        file.write(cube.weld(byte(field), maximum=field is flow).tobytes())
 note("saved")
 shown = dict(flow=flow, ice=ice, young=design["young"])
 preview.globes(surface, f"{out}/globes.jpg", **shown)

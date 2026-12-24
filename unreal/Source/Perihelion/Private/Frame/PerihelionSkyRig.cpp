@@ -990,6 +990,8 @@ float APerihelionSkyRig::UpdateNight(const UPerihelionFrameSubsystem& Frames, co
 
 void APerihelionSkyRig::FitAtmosphere(const APerihelionBody* Body)
 {
+	// SkyState is cached per active collection. A new world may have the same night factor.
+	SkyStateSent = -1.f;
 	AtmosphereBody = Body;
 	const UPerihelionBodyDefinition& D = *Body->Definition;
 	UE_LOG(LogTemp, Warning, TEXT("Sky: fit atmosphere to %s"), *D.BodyId.ToString());

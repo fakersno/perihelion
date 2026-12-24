@@ -1,13 +1,10 @@
 """Build Nacre and its companion, preserving the existing System actors."""
-import ast
+import runpy
 from pathlib import Path
 import unreal
 
 source = Path(__file__).with_name("build_slice.py")
-tree = ast.parse(source.read_text(encoding="utf-8"))
-tree.body.pop()  # Reuse authoring helpers without running the full solar-system build.
-scope = {"__file__": str(source)}
-exec(compile(tree, str(source), "exec"), scope)
+scope = runpy.run_path(str(source))
 assets = scope["ASSETS"]
 edit = scope["EDIT"]
 tools = scope["TOOLS"]
@@ -105,14 +102,7 @@ def build():
         raise RuntimeError("Shard terrain build failed")
     assets.save_loaded_asset(moon)
     actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    for definition in (body, moon):
-        actor = next((a for a in actors.get_all_level_actors() if isinstance(a, unreal.PerihelionBody)
-                      and a.get_editor_property("definition") == definition), None)
-        if not actor:
-            actor = actors.spawn_actor_from_class(unreal.PerihelionBody, unreal.Vector())
-        actor.set_editor_property("definition", definition)
-        actor.set_actor_label(str(definition.get_editor_property("display_name")))
-        actor.rebuild()
+    scope["sync_bodies"](unreal, actors, (body, moon))
     if not levels.save_current_level():
         raise RuntimeError("System save failed")
     unreal.log("[nacre] done")
