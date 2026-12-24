@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "id": "soryn",
+  "name": "绛翼浮屿",
+  "brief": "铁锈色层崖与断裂台地越过薄雾，岩缝与风口散布干草、矮树；暗礁之间显出冷蓝水色。",
+  "seed": 1671,
+  "radius_m": 5340,
+  "sea_fraction": 0.26,
+  "terrain": {
+    "frequency": 2.65,
+    "relief": 0.036,
+    "ridges": 0.66,
+    "terraces": 0.58,
+    "warp": 0.64,
+    "frost": 0.12
+  },
+  "landmarks": [
+    {
+      "kind": "mesa",
+      "direction": [
+        1,
+        -0.41,
+        0.235
+      ],
+      "radius_deg": 20,
+      "strength": 0.65,
+      "rotation_deg": -15
+    },
+    {
+      "kind": "escarpment",
+      "direction": [
+        0.97,
+        -0.35,
+        0.53
+      ],
+      "radius_deg": 35,
+      "strength": 0.89,
+      "rotation_deg": 16
+    },
+    {
+      "kind": "escarpment",
+      "direction": [
+        0.72,
+        0.45,
+        0.21
+      ],
+      "radius_deg": 47,
+      "strength": 1.32,
+      "rotation_deg": -54
+    },
+    {
+      "kind": "caldera",
+      "direction": [
+        -0.96,
+        0.15,
+        0.34
+      ],
+      "radius_deg": 44,
+      "strength": 1.13,
+      "rotation_deg": -5
+    },
+    {
+      "kind": "rift",
+      "direction": [
+        0.5,
+        0.5,
+        -0.88
+      ],
+      "radius_deg": 34,
+      "strength": 0.89,
+      "rotation_deg": -70
+    }
+  ],
+  "palette": {
+    "low": "#433c38",
+    "high": "#81705d",
+    "accent": "#bd855e",
+    "ice": "#dcd2bc",
+    "sea": "#213637",
+    "sky": "#9fb9df"
+  },
+  "glow": 0.003,
+  "air": 0.71,
+  "clouds": 0,
+  "ecology": {
+    "biome": "highland",
+    "direction": [
+      1,
+      -0.41,
+      0.235
+    ],
+    "turbidity": 0.22,
+    "bedrock": "#634536",
+    "moss": "#644533",
+    "reed": "#615137",
+    "shelf": "#68513e"
+  },
+  "vista": {
+    "range_m": 265,
+    "elevation_m": 34,
+    "aim_m": 66,
+    "bearing_deg": 4,
+    "fov": 83
+  }
+}

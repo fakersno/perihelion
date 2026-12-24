@@ -70,6 +70,7 @@ public:
 			FParse::Value(FCommandLine::Get(), TEXT("PerihelionShotDelay="), Delay);
 			FParse::Value(FCommandLine::Get(), TEXT("PerihelionShotSettle="), Settle);
 			FParse::Value(FCommandLine::Get(), TEXT("PerihelionShotDir="), ShotDir);
+			bKeepScatter = FParse::Param(FCommandLine::Get(), TEXT("PerihelionKeepScatter"));
 			FString ListFile;
 			if (FParse::Value(FCommandLine::Get(), TEXT("PerihelionPhotoList="), ListFile))
 			{
@@ -446,7 +447,11 @@ private:
 			}
 		}
 		UpdatePhotoCamera();
-		ClearFrame();
+		// A forest survey must include every plant, including foreground occluders.
+		if (!bKeepScatter)
+		{
+			ClearFrame();
+		}
 		ShotClock += DeltaTime;
 		// The first shot waits longer: the world is streaming in and the sky is being captured.
 		const float Wait = ShotIndex == 0 ? Delay : Settle;
@@ -492,6 +497,7 @@ private:
 	UPROPERTY() TObjectPtr<ACameraActor> PhotoCamera;
 	TArray<FString> Photo;
 	bool bPhotoParsed = false;
+	bool bKeepScatter = false;
 	FString File;
 	float Delay = 12.f;
 	float Elapsed = 0.f;

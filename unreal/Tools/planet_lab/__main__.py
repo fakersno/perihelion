@@ -1,6 +1,8 @@
 """python Tools/planet_lab --help (run outside Unreal)."""
 import argparse
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,6 +21,26 @@ def merge(original, patch):
 
 def write(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def play_command(editor, root, label):
+    """Load only the verified game map. Leave the editor session and defaults alone."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,23}_[0-9a-f]{12}", label):
+        raise ValueError("Use the key from a completed Lab build")
+    folder = root / label
+    recipe = validate(read(folder / "recipe.json"))
+    if "gas" in recipe:
+        raise ValueError("Exploration requires a planet with a surface")
+    level = map_path(label)
+    if key(recipe, (folder / "terrain.ephf").read_bytes()) != label or read(folder / "build.json")["map"] != level:
+        raise ValueError("Stale level. Rebuild this recipe before playing.")
+    if not (PROJECT / "Content" / (level.removeprefix("/Game/") + ".umap")).is_file():
+        raise ValueError(f"Missing local UE map {level}")
+    if not editor.is_file():
+        raise ValueError(f"UE editor not found at {editor}")
+    return [str(editor.resolve()), str(PROJECT / "Perihelion.uproject"), level, "-game", "-windowed",
+            "-NoRayTracing", "-NoP4", "-nosplash", "-PerihelionWeather=fronts",
+            f"-ini:Game:[/Script/Perihelion.PerihelionSettings]:StartBody=lab_{recipe['id']}"]
 
 
 def draft(recipe, size, root):
@@ -48,6 +70,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     cmds = parser.add_subparsers(dest="action", required=True)
     cmds.add_parser("schema", help="emit the AI authoring JSON schema")
+    play = cmds.add_parser("play", help="launch an existing rocky Lab map with normal player controls")
+    play.add_argument("key")
+    play.add_argument("--out", type=Path, default=PROJECT / "Saved/PlanetLab")
+    play.add_argument("--editor", type=Path, default=PROJECT.parents[1] / "Engine/Binaries/Win64/UnrealEditor.exe")
+    play.add_argument("--dry-run", action="store_true", help="check the map and print the launch arguments")
     review = cmds.add_parser("gallery", help="compare saved candidates in a local HTML page")
     review.add_argument("keys", nargs="+", help="candidate keys from draft or build")
     review.add_argument("--out", type=Path, default=PROJECT / "Saved/PlanetLab")
@@ -64,6 +91,14 @@ def main():
             sub.add_argument("--editor", type=Path, default=PROJECT.parents[1] / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe")
             sub.add_argument("--capture", action="store_true", help="render orbit, dusk and detail in game")
     args = parser.parse_args()
+    if args.action == "play":
+        command = play_command(args.editor, args.out.resolve(), args.key)
+        if args.dry_run:
+            print(json.dumps(command))
+        else:
+            process = subprocess.Popen(command, cwd=PROJECT)
+            print(json.dumps({"map": command[2], "pid": process.pid}))
+        return
     if args.action == "schema":
         print(json.dumps(SCHEMA, indent=2))
         return

@@ -308,6 +308,7 @@ private:
 	 * -fps=30 the game steps exactly 1/30 s a frame however long one takes to draw: a smooth film. */
 	FString RecordDir;
 	float RecordFrom = 0.f;
+	float RecordInterval = 0.f;
 	int32 RecordFrame = 0;
 	bool bFreeFlight = false;
 	float FreeFlightScale = 1.f;                    // mouse wheel

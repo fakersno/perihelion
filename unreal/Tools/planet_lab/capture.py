@@ -25,7 +25,7 @@ def _photos(recipe):
         feature = {"kind": "storm", "direction": [1, .1, .15]}
     else:
         feature = recipe["landmarks"][0]
-    focus = recipe.get("arch") or recipe.get("habitat") or feature
+    focus = recipe.get("ecology") or recipe.get("arch") or recipe.get("habitat") or feature
     x, y, z = map(float, focus["direction"])
     length = math.hypot(x, y, z)
     if not (0 < radius < math.inf and 0 < length < math.inf):
@@ -55,6 +55,16 @@ def _photos(recipe):
     latitude -= offset
     eye = (math.cos(latitude) * math.cos(longitude),
            math.cos(latitude) * math.sin(longitude), math.sin(latitude))
+    if "vista" in recipe:
+        v = recipe["vista"]
+        az = math.radians(v["bearing_deg"])
+        arc = v["range_m"] / radius
+        lng, lat = math.atan2(y, x), math.asin(z)
+        east = -math.sin(lng), math.cos(lng), 0.
+        north = -z*math.cos(lng), -z*math.sin(lng), math.cos(lat)
+        eye = tuple(a*math.cos(arc) - math.sin(arc)*(e*math.sin(az)+n*math.cos(az))
+                    for a, e, n in zip((x, y, z), east, north))
+        elevation, aim, fov = v["elevation_m"], v["aim_m"], v["fov"]
     direction = ",".join(f"{v:.8f}" for v in eye)
     target = f"at:{x:.8f},{y:.8f},{z:.8f},{aim:.3f}"
     orbit, distance = "1,0,0.20", 3.55
@@ -121,7 +131,7 @@ def run_editor(editor: Path, folder: Path, game_map: str, recipe: dict, *, captu
     shot_list = folder / "shots.txt"
     shot_list.write_text(photos, encoding="ascii")
     _launch(editor, folder, game_map, [
-        "-game", "-RenderOffscreen", "-NoRayTracing", "-windowed", "-ForceRes",
+        "-game", "-RenderOffscreen", "-NoRayTracing", "-windowed", "-ForceRes", "-PerihelionKeepScatter",
         f"-ini:Game:[/Script/Perihelion.PerihelionSettings]:StartBody=lab_{recipe['id']}",
         f"-ResX={SIZE[0]}", f"-ResY={SIZE[1]}", "-Deterministic", "-FPS=24",
         f"-PerihelionPhotoList={shot_list.as_posix()}", f"-PerihelionShotDir={folder.as_posix()}",

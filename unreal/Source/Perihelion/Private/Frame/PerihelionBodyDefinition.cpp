@@ -244,6 +244,10 @@ double FPerihelionTerrain::HeightM(const FPerihelionTerrainSettings& Settings, d
 {
 	if (Settings.HeightField && Settings.HeightField->IsUsable())
 	{
+		if (Settings.bMatchTerrainTriangles && Settings.FaceResolution == Settings.HeightField->Resolution)
+		{
+			return Settings.HeightField->TriangleHeightM(UnitDirection, RadiusM);
+		}
 		return Settings.HeightField->HeightM(UnitDirection);
 	}
 	double Height = 0.0;

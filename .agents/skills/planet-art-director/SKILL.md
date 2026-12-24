@@ -13,7 +13,8 @@ Use `python Tools/planet_lab schema` and a relevant JSON example in `Tools/plane
 
 - Start a gas giant with `orison.json`. The gas branch accepts jets, turbulence, storm and haze. Omit all rocky-world fields. The close-up tracks the storm. A ring works on either branch. Its edges are multiples of planet radius and its gap is relative to ring width.
 - Start a crystal grove with `opal.json`, a layered fungal canopy with `vael.json`, or a giant rock arch with `solace.json`. Keep the habitat center on dry unfrozen terrain. The number of placements depends on available space and slopes. Vary size, spacing and palette across the canopy and understory.
-- Close-ups prioritize an arch, then a habitat, then the first landmark. Offline studies show geological masks, jets and rings. Judge actual arch silhouettes, forests, clouds and wave shading from the UE detail view. Check whether the foreground hides the landmark.
+- For realistic exploration, start with `koru.json` (lagoon) or `soryn.json` (escarpments). Use the existing scanned assets in `ecology`. You can override `shore_rocks`, `scrub`, `understory` and `seabed` with imported Static Mesh paths, including assets imported through Bridge. Check scale, opacity, grounding and material response at eye height against Vesper or Alabaster. Leave a walkable path from dry ground to open water. Avoid procedural prop meshes for this style.
+- Close-ups prioritize ecology, an arch or a habitat over the first landmark. Set `vista` to frame the subject. Offline studies show geological masks, jets and rings. Judge actual silhouettes, vegetation, clouds and wave shading from the UE detail view. Check whether the foreground hides the landmark.
 
 ## Select and refine
 

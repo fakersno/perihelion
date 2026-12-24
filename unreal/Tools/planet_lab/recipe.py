@@ -30,7 +30,7 @@ SCHEMA = obj(
         terraces=number(), warp=number(), frost=number(),
     ),
     landmarks=array(obj(
-        kind=dict(type="string", enum=["caldera", "rift", "crown", "vortex", "mesa"]),
+        kind=dict(type="string", enum=["caldera", "rift", "crown", "vortex", "mesa", "lagoon", "escarpment"]),
         direction=array(number(-1, 1), 3, 3),
         radius_deg=number(5, 75), strength=number(0.1, 2), rotation_deg=number(-360, 360),
     ), 1, 12),
@@ -70,8 +70,20 @@ COMMON["arch"] = obj(direction=DIRECTION, span_m=number(160, 1900), height_m=num
 COMMON["habitat"] = obj(direction=DIRECTION, radius_deg=number(2, 80), species=array(obj(
     kind=dict(type="string", enum=["prism", "canopy", "frond"]),
     height_m=number(3, 250), count=number(1, 6000, "integer"), root=COLOR, tip=COLOR, glow=number()), 1, 5))
+COMMON["vista"] = obj(range_m=number(10, 4500), elevation_m=number(2, 2400),
+                      aim_m=number(0, 1400), bearing_deg=number(-360, 360), fov=number(36, 108))
+COMMON["vista"]["description"] = "Detail camera relative to the landmark. Bearing is clockwise from local north."
 COMMON["habitat"]["description"] = (
     "Clustered planting attempts around a local direction. Sea, frost and steep slopes reject growth.")
+COMMON["ecology"] = obj(biome=dict(type="string", enum=["lagoon", "highland"]),
+                        direction=DIRECTION, turbidity=number(.12, .6),
+                        bedrock=COLOR, moss=COLOR, reed=COLOR, shelf=COLOR)
+for role in ("shore_rocks", "scrub", "understory", "seabed"):
+    COMMON["ecology"]["properties"][role] = array(dict(
+        type="string", pattern=r"^/Game/(?:[A-Za-z0-9_]+/)+[A-Za-z0-9_]+$"), 1, 6)
+COMMON["ecology"]["description"] = (
+    "Asset-based ecology for a rocky ocean world. Optional lists override the local "
+    "scan library with imported Static Mesh package paths, including Bridge assets.")
 SCHEMA = {"oneOf": [ROCKY, GAS]}
 
 
@@ -112,7 +124,9 @@ def validate(recipe):
         return recipe
     if recipe["clouds"] and not recipe["air"]:
         raise ValueError("planet.clouds: clouds require air")
-    for k in ("habitat", "arch"):
+    if "ecology" in recipe and (not recipe["sea_fraction"] or "habitat" in recipe or "arch" in recipe):
+        raise ValueError("planet.ecology requires a sea and its own scan-based placement pass")
+    for k in ("habitat", "arch", "ecology"):
         if k in recipe and math.hypot(*recipe[k]["direction"]) < .001:
             raise ValueError(f"planet.{k}.direction: zero vector")
     if "arch" in recipe and recipe["arch"]["span_m"] > recipe["radius_m"] * .4:
@@ -139,11 +153,7 @@ def read(path):
 def key(recipe, data):
     # A new asset namespace for each edit, resolution and terrain payload.
     canonical = json.dumps(recipe, sort_keys=True, allow_nan=False).encode()
-    version = b"lab3" if "gas" in recipe or "ring" in recipe else b"lab2"
-    if "habitat" in recipe:
-        version = b"lab5"
-    if "arch" in recipe:
-        version = b"lab6"
+    version = b"lab3" if "gas" in recipe else b"lab14" if "ecology" in recipe else b"lab9"
     return recipe["id"] + "_" + hashlib.sha256(version + canonical + data).hexdigest()[:12]
 
 

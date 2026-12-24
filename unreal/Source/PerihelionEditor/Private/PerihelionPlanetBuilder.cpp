@@ -270,6 +270,56 @@ UStaticMesh* UPerihelionPlanetBuilder::BuildSpecimen(const FString& PackageFolde
 	return BuildAndSave({Mesh}) ? Mesh : nullptr;
 }
 
+bool UPerihelionPlanetBuilder::ChooseLandingSite(UPerihelionBodyDefinition* Definition, FVector Focus)
+{
+	if (!Definition || Definition->bGasGiant || !Focus.Normalize())
+	{
+		return false;
+	}
+	const auto& D = *Definition;
+	TArray<FBox> Clearances;
+	for (const FPerihelionScatterBatch& Batch : D.Scatter)
+	{
+		if (!Batch.Mesh)
+		{
+			continue;
+		}
+		const FBox Bounds = Batch.Mesh->GetBoundingBox();
+		for (const FTransform& Transform : Batch.Instances)
+		{
+			Clearances.Add(Bounds.TransformBy(Transform).ExpandBy(350.));
+		}
+	}
+	FVector East, North;
+	Focus.FindBestAxisVectors(East, North);
+	// A dense spiral near the biome first, then a Fibonacci sphere for ocean worlds.
+	for (int32 I = 0; I < 8192; ++I)
+	{
+		const double Z = 1. - (I < 4096 ? .08 * I : 2. * (I - 4096)) / 4096.;
+		const double Phase = I * 2.399963229728653;
+		const FVector Dir = Focus * Z + (East * FMath::Cos(Phase) + North * FMath::Sin(Phase)) * FMath::Sqrt(1. - Z*Z);
+		const double H = FPerihelionTerrain::HeightM(D.Terrain, D.RadiusM, Dir);
+		if (D.OceanMesh && (H < 4. || (I < 256 && H > 35.)))
+		{
+			continue;
+		}
+		const double Up = FVector::DotProduct(FPerihelionTerrain::Normal(D.Terrain, D.RadiusM, Dir), Dir);
+		if (Up < (I < 4096 ? .965 : .84))
+		{
+			continue;
+		}
+		const FVector P = Dir * ((D.RadiusM + H) * 100.);
+		if (!Clearances.ContainsByPredicate([&](const FBox& Box) { return Box.IsInside(P); }))
+		{
+			Definition->Modify();
+			Definition->LandingDirection = Dir;
+			Definition->MarkPackageDirty();
+			return true;
+		}
+	}
+	return false;
+}
+
 int32 UPerihelionPlanetBuilder::PlantSpecimens(UPerihelionBodyDefinition* Definition, UStaticMesh* Mesh, UMaterialInterface* Material,
 	const TArray<FVector>& Directions, int32 Seed, float MaxSlopeDeg, bool bFixed)
 {

@@ -81,7 +81,12 @@ void UPerihelionGroundCoverComponent::TickComponent(float DeltaTime, ELevelTick 
 
 	const FTransform BodyPose = Body->GetActorTransform();
 	const FVector Local = BodyPose.InverseTransformPosition(Camera->GetCameraLocation());
-	const double Altitude = Local.Size() - RadiusCm;
+	double Altitude = Local.Size() - RadiusCm;
+	if (D->Terrain.bMatchTerrainTriangles && !Local.IsNearlyZero())
+	{
+		// A plateau can be higher than the entire near-cover draw radius.
+		Altitude -= FPerihelionTerrain::HeightM(D->Terrain, D->RadiusM, Local.GetSafeNormal()) * 100.;
+	}
 	const double Reach = (bFarTier ? D->GroundCoverFarRadiusM : D->GroundCoverRadiusM) * 100.0;
 	++Pass;
 	int32 Waiting = 0;
@@ -193,6 +198,7 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 	double U[Lattice];
 	FVector Ground[Lattice][Lattice];
 	double MaxRadiusSq = 0.0;
+	double MinProjection = TNumericLimits<double>::Max();
 	for (int32 I = 0; I < Lattice; ++I)
 	{
 		U[I] = Coordinate(Address.Y, I);
@@ -204,12 +210,14 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 		{
 			Ground[J][I] = FPerihelionTerrain::SurfacePointCm(D, Direction(U[I], V), false);
 			MaxRadiusSq = FMath::Max(MaxRadiusSq, Ground[J][I].SizeSquared());
+			MinProjection = FMath::Min(MinProjection, FVector::DotProduct(Ground[J][I], CellDir));
 		}
 	}
 	// A bilinear combination cannot have a greater radius than its largest corner.
 	// Skip submerged cells only when every rule fails, allowing a millimetre for roundoff.
 	const double DatumCm = D.RadiusM * 100.0;
-	if (FMath::Sqrt(MaxRadiusSq) + 0.1 < DatumCm + LowestM * 100.0)
+	const double MaxRadius = FMath::Sqrt(MaxRadiusSq);
+	if (MaxRadius + 0.1 < DatumCm + LowestM * 100.0)
 	{
 		return;
 	}
@@ -225,6 +233,15 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 	for (int32 RuleIndex : Rules)
 	{
 		const FPerihelionGroundCoverRule& Rule = D.GroundCover[RuleIndex];
+		// Bound every bilinear sample, including points between lattice nodes.
+		// Projection onto a unit direction is a lower bound on radius and
+		// interpolates linearly. Skip whole reef layers on land and vice versa.
+		// The independent per-rule seed keeps accepted instances unchanged.
+		if (MinProjection - 0.1 > DatumCm + Rule.AltitudeMaxM * 100.0
+			|| MaxRadius + 0.1 < DatumCm + Rule.AltitudeMinM * 100.0)
+		{
+			continue;
+		}
 		FRandomStream Random(HashCombine(HashCombine(GetTypeHash(Address), D.Terrain.Seed), RuleIndex * 7919));
 		// Sparse things (one boulder to several cells) still appear: the fraction is a chance.
 		const double Expected = Rule.DensityPerM2 * CellAreaM2;
@@ -289,7 +306,8 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 			}
 			const double ReliefCm = !bLift ? 0.0 : D.MicroRelief * 100.0 / FMath::Max(Upness, 0.6)
 				* FPerihelionTerrain::MicroReliefM(Position0 / 100.0, FPerihelionTerrain::Cover(D.Terrain, Dir), FPerihelionTerrain::Ice(D.Terrain, Dir), AltitudeM, Flow);
-			const FVector Position = Position0 + Dir * (ReliefCm - Rule.SinkCm - Rule.SinkFraction * MeshHeightCm * Scale);
+			const FVector Foot = D.Terrain.bMatchTerrainTriangles ? FPerihelionTerrain::SurfacePointCm(D, Dir, false) : Position0;
+			const FVector Position = Foot + Dir * (ReliefCm - Rule.SinkCm - Rule.SinkFraction * MeshHeightCm * Scale);
 			// Plants grow up, leaning a little with the slope; stones lie on it, each tipped its own way.
 			const FVector Up = FMath::Lerp(Dir, Normal, static_cast<double>(Rule.AlignToGround)).GetSafeNormal();
 			const FQuat Rotation = FRotationMatrix::MakeFromZ(Up).ToQuat() * FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw))

@@ -25,8 +25,13 @@ float3 p = P * .01;
 float3 n = normalize(p);
 float w = sin(dot(p, float3(.065,.033,.027))) * 1.7 + sin(dot(p.yzx,float3(.19,-.15,.12))) * .46;
 float band = TerrainUV.x * .52 + w + dot(n, float3(51,-32,19));
-float grit = sin(p.x*.94+w) * sin(p.y*.73-w) * sin(p.z*1.12);
-float grain = grit * (1-smoothstep(.6,3.4,length(fwidth(p))));
+float footprint = length(fwidth(p));
+float grain = 0.;
+[branch] if (footprint < 3.4)
+{
+    float grit = sin(p.x*.94+w) * sin(p.y*.73-w) * sin(p.z*1.12);
+    grain = grit * (1-smoothstep(.6,3.4,footprint));
+}
 float layers = sin(band) * (1-smoothstep(.7,3.1,fwidth(band)));
 float rock = saturate(TerrainUV.y*.5+.5 + layers*.10 + grain*.06);
 float3 c = lerp(LowTint.rgb, HighTint.rgb, rock);
@@ -58,13 +63,120 @@ def create(folder, name, cls, factory):
     return asset
 
 
+SHORE = """
+// Grazing waves darken the first metre of sand. Rock faces retain their
+// mineral colour and a broken salt fringe separates the beach from the turf.
+float slopeMask = smoothstep(.042,.25,VC3.r);
+float beach = TerrainUV.x + 1.5*sin(.18*w+dot(p,float3(.028,.017,.021))) + .5*grain;
+float shell = (1.-smoothstep(3.,11.,beach))*(1.-slopeMask);
+float beds = jets.noise3(p*.023);
+float scatter = jets.noise3(p*.091+2.*beds);
+float pigment = smoothstep(.32,.74,.55*beds+.45*scatter+.13*grain);
+c *= lerp(float3(.65,.73,.81),float3(1.17,1.15,.98),pigment);
+float3 sand = lerp(OreTint.rgb, FrostTint.rgb,.26)*(.59+.13*grain+.065*layers);
+c = lerp(c, sand*(.54+.46*smoothstep(.1,1.85,beach)),shell);
+c *= 1.-.17*slopeMask*(1.-layers);
+"""
+
+
+# Use the existing tiling CC0 ground scans in two frequency bands. Divide
+# each by its broad mip to suppress baked shading and keep the recipe hue.
+SOIL = """
+struct FSoilScan
+{
+    float3 weights;
+    float3 detail(Texture2D tex, SamplerState ss, float3 pos, float3 dx, float3 dy)
+    {
+        float3 base = Texture2DSampleGrad(tex, ss, pos.zy, dx.zy, dy.zy).rgb * weights.x
+                    + Texture2DSampleGrad(tex, ss, pos.xz, dx.xz, dy.xz).rgb * weights.y
+                    + Texture2DSampleGrad(tex, ss, pos.xy, dx.xy, dy.xy).rgb * weights.z;
+        uint tw, th;
+        tex.GetDimensions(tw, th);
+        float mip = max(log2((float)tw)-3., 0.);
+        float3 broad = Texture2DSampleLevel(tex, ss, pos.zy, mip).rgb * weights.x
+                     + Texture2DSampleLevel(tex, ss, pos.xz, mip).rgb * weights.y
+                     + Texture2DSampleLevel(tex, ss, pos.xy, mip).rgb * weights.z;
+        return clamp((base - broad)/(broad + .012), -.72, .91);
+    }
+};
+FSoilScan surface;
+float3 N = normalize(LocalNormal);
+float3 dx = ddx(p), dy = ddy(p);
+float3 wt = N*N;
+wt = wt*wt*wt;
+surface.weights = wt/(wt.x + wt.y + wt.z);
+float relief = 0.;
+Rough = .72;
+[branch] if (footprint < 1.8)
+{
+    float fade = 1.-smoothstep(.34,1.8,footprint);
+    float wet = 1.-smoothstep(-.3,1.6,TerrainUV.x);
+    float drift = max(shell, wet*(1.-smoothstep(.20,.52,VC3.r)));
+    // Broad outcrops extend to the distant valley walls. The asymmetric
+    // local warp breaks up repetitions without any camera-space sliding.
+    float3 q = p + float3(4.1,-2.2,5.3)*beds + float3(-.44,1.3,.87)*scatter;
+    float3 stone = surface.detail(Outcrop, View.MaterialTextureBilinearWrapedSampler,
+                                  q/63., dx/63., dy/63.);
+    float3 luma = float3(.3,.58,.12);
+    float ledge = dot(stone,luma);
+    float exposed = saturate(.21+.71*slopeMask+.33*grain+.21*ledge-.25*drift);
+    float eroded = smoothstep(.21,.88,exposed);
+    c *= 1. + fade*(.31+.56*eroded)*stone;
+    c *= 1. - fade*(.11*eroded+.18*max(-ledge,0.));
+    relief = fade*(.027+.093*eroded)*ledge;
+    Rough += fade*(.05-.11*wet-.05*ledge);
+    [branch] if (footprint < .23)
+    {
+        float fine = 1.-smoothstep(.048,.23,footprint);
+        float3 soilPos = p + float3(-.11,.19,.24)*grain + float3(1.52,-.2,.29)*scatter;
+        float3 fines = surface.detail(Scree, View.MaterialTextureBilinearWrapedSampler,
+                                      soilPos/5.7, dx/5.7, dy/5.7);
+        float silt = dot(luma,fines);
+        float shoal = smoothstep(-.30,.34,.51*grain+.34*silt+.24*ledge+.28*scatter-.1);
+        // Patchy dark algal mats pool in sheltered hollows. On exposed
+        // sand, shallow ripple trains fade into the scanned grit.
+        float sandWeight = drift*(1.-shoal);
+        float phase = dot(p,float3(5.18,13.52,-9.17)) + 3.2*grain
+                    + 1.64*sin(dot(p,float3(-1.7,2.2,3.1)) + 4.*scatter);
+        float ripple = sin(phase)*sandWeight*(1.-smoothstep(.029,.10,footprint));
+        c *= lerp(float3(1.,1.,1.),float3(.54,.76,.72),fine*wet*shoal);
+        c *= 1. + fine*((.79-.29*eroded-.28*sandWeight)*fines + .09*ripple);
+        Rough = clamp(Rough + fine*(.07*silt+.05*shoal),.52,.94);
+        relief += fine*((.012-.007*sandWeight)*silt + .007*ripple);
+    }
+}
+// Reconstruct the slope in metres. Take derivatives outside the branch
+// and limit very steep changes at silhouettes and grazing angles.
+float3 rx = cross(dy,N), ry = cross(N,dx);
+float det = dot(dx,rx);
+float3 grad = (ddx(relief)*rx + ddy(relief)*ry)*(sign(det)/max(abs(det),1.e-9));
+Nrm = normalize(N - grad * rsqrt(1.+2.*dot(grad,grad)));
+"""
+
+
 def land_parent(recipe):
     folder = ROOT + "/Lab/Shared"
     code = ROCK
-    if "arch" in recipe or "habitat" in recipe:
+    soil = "ecology" in recipe
+    coast = soil or (recipe["sea_fraction"] and any(f["kind"] in ("lagoon", "escarpment") for f in recipe["landmarks"]))
+    if "arch" in recipe or "habitat" in recipe or coast:
         from planet_lab.giant import NOISE
+        grain = "(jets.noise3(p*.44+w*.2)-.5)*1.36" if soil else "jets.flow(p*.44+w*.2)*2.4"
         code = NOISE + code.replace("sin(p.x*.94+w) * sin(p.y*.73-w) * sin(p.z*1.12)",
-                                    "jets.flow(p*.44+w*.2)*2.4")
+                                    grain)
+    if coast:
+        strata = ("sin(band*.73+.87*grain) * (.035+.14*smoothstep(.1,.44,VC3.r)) *" if soil
+                  else "sin(band) * (.12+.65*smoothstep(.1,.44,VC3.r)) *")
+        code = code.replace("sin(band) *", strata)
+        code = code.replace("return float4(c *", SHORE + "return float4(c *")
+    if soil:
+        # Use one filtered volume read for each near-scale field instead of
+        # evaluating eight procedural corner hashes per field and pixel.
+        code = code.replace("jets.noise3(p*.44+w*.2)",
+                            "Texture3DSampleLevel(Cells,View.MaterialTextureBilinearWrapedSampler,p*.121+w*.063,0).r")
+        code = code.replace("jets.noise3(p*.091+2.*beds)",
+                            "Texture3DSampleLevel(Cells,View.MaterialTextureBilinearWrapedSampler,p*.031+float3(.6,.32,.18)*beds,0).r")
+        code = code.replace("return float4(c *", SOIL + "return float4(c *")
     if "ring" in recipe:
         from planet_lab.giant import ring_attenuation
         code = code.replace("return float4(c *", ring_attenuation(recipe) + "return float4(c *")
@@ -86,6 +198,16 @@ def land_parent(recipe):
     params = {"P": local, "TerrainUV": expr(ue.MaterialExpressionTextureCoordinate), "VC3": vc, "FrostMask": vc,
               "Exposure": expr(ue.MaterialExpressionEyeAdaptation),
               "GlowStrength": expr(ue.MaterialExpressionScalarParameter, parameter_name="GlowStrength", default_value=0.)}
+    if soil:
+        mat.set_editor_property("tangent_space_normal", False)
+        params["Cells"] = expr(ue.MaterialExpressionTextureObject, texture=load(ROOT + "/Textures/Clouds/T_CloudDetail"))
+        for param, scan in (("Outcrop", "basalt_far"), ("Scree", "field")):
+            params[param] = expr(ue.MaterialExpressionTextureObject,
+                                 texture=load(f"{ROOT}/Surfaces/{scan}/T_{scan}_D"))
+        params["LocalNormal"] = expr(ue.MaterialExpressionTransform,
+                                     transform_source_type=ue.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+                                     transform_type=ue.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
+        connect(expr(ue.MaterialExpressionVertexNormalWS), "", params["LocalNormal"], "")
     if "ring" in recipe:
         params["SunDir"] = expr(ue.MaterialExpressionVectorParameter, parameter_name="SunLocal",
                                 default_value=ue.LinearColor(.796,.558,-.236,1))
@@ -99,6 +221,14 @@ def land_parent(recipe):
         pins.append(pin)
     shader = expr(ue.MaterialExpressionCustom, inputs=pins, code=code,
                   output_type=ue.CustomMaterialOutputType.CMOT_FLOAT4)
+    if soil:
+        outputs = []
+        for name, shape in (("Nrm", ue.CustomMaterialOutputType.CMOT_FLOAT3),
+                            ("Rough", ue.CustomMaterialOutputType.CMOT_FLOAT1)):
+            pin = ue.CustomOutput()
+            set_all(pin, {"output_name": name, "output_type": shape})
+            outputs.append(pin)
+        shader.set_editor_property("additional_outputs", outputs)
     for param, node in params.items():
         connect(node, "A" if param == "FrostMask" else "", shader, param)
     output(shader, "", ue.MaterialProperty.MP_BASE_COLOR)
@@ -108,7 +238,15 @@ def land_parent(recipe):
     connect(mask, "", emission, "A")
     connect(params["OreTint"], "", emission, "B")
     output(emission, "", ue.MaterialProperty.MP_EMISSIVE_COLOR)
-    output(expr(ue.MaterialExpressionConstant, r=.72), "", ue.MaterialProperty.MP_ROUGHNESS)
+    if soil:
+        normal = expr(ue.MaterialExpressionTransform,
+                      transform_source_type=ue.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL,
+                      transform_type=ue.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+        connect(shader, "Nrm", normal, "")
+        output(normal, "", ue.MaterialProperty.MP_NORMAL)
+        output(shader, "Rough", ue.MaterialProperty.MP_ROUGHNESS)
+    else:
+        output(expr(ue.MaterialExpressionConstant, r=.72), "", ue.MaterialProperty.MP_ROUGHNESS)
     edit.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_NANITE, True)
     edit.layout_material_expressions(mat)
     edit.recompile_material(mat)
@@ -201,22 +339,50 @@ def build_body(recipe, field, n, peak, folder):
         from planet_lab.giant import build_ring
         body.set_editor_property("globe_lighting", True)
         build_ring(body, folder, recipe, shared)
-    if "habitat" in recipe or "arch" in recipe:
-        from planet_lab.garden import plant
-        plant(body, folder, recipe, shared, instance)
-    save(body)
+    place_on_surface(body, folder, recipe)
     return body
 
 
-def scene(level, body):
+def place_on_surface(body, folder, recipe):
+    # The terrain bake uses the original height samples and their smooth
+    # normals. Only contact queries need the actual piecewise planar surface.
+    terrain = body.get_editor_property("terrain")
+    terrain.set_editor_property("match_terrain_triangles", True)
+    set_all(body, {"terrain": terrain, "scatter": [], "ground_cover": []})
+    if "ecology" in recipe:
+        from planet_lab.ecology import populate
+        populate(body, folder, recipe, shared, instance)
+    elif "habitat" in recipe or "arch" in recipe:
+        from planet_lab.garden import plant
+        plant(body, folder, recipe, shared, instance)
+    focus = recipe.get("ecology") or recipe.get("arch") or recipe.get("habitat") or recipe["landmarks"][0]
+    if not builder.choose_landing_site(body, ue.Vector(*focus["direction"])):
+        raise RuntimeError("No accessible landing site. Check steep slopes or sea coverage.")
+    ue.log(f"[planet-lab] landing {body.get_editor_property('landing_direction')}")
+    save(body)
+
+
+def underwater(body, recipe, folder):
+    if body.get_editor_property("ocean_mesh"):
+        # Each ecology has its own attenuation. Keep the old map and other
+        # planets' post-process defaults intact when building several at once.
+        ecology = recipe.get("ecology")
+        return shared["make_underwater_material"](
+            folder if ecology else ROOT + "/Lab/Shared", load(ROOT + "/Textures/Water/T_Water_ChopAnim"),
+            turbidity=ecology["turbidity"] if ecology else .42)
+    return None
+
+
+def scene(level, body, recipe):
     levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
     actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)
     star = load(ROOT + "/Bodies/DA_Aubade")
     rig_assets = {"star_material": "Materials/M_Stars", "mist_material": "Materials/M_Mist",
                   "motes_mesh": "Effects/SM_Motes", "motes_material": "Materials/M_Motes",
                   "puff_mesh": "Effects/SM_Puff", "puff_material": "Materials/M_Puff",
-                  "flame_material": "Materials/M_JetFlame", "underwater_material": "Materials/M_Underwater"}
+                  "flame_material": "Materials/M_JetFlame"}
     rig_values = {k: load(f"{ROOT}/{v}") for k, v in rig_assets.items()}
+    rig_values["underwater_material"] = underwater(body, recipe, level.rsplit("/", 1)[0])
     if not levels.new_level(level):
         raise RuntimeError(f"Cannot create {level}")
     shared["sync_bodies"](ue, actors, [star, body])
@@ -245,9 +411,23 @@ def main():
     level = map_path(root.name)
     folder = level.rsplit("/", 1)[0]
     if not assets.does_asset_exist(level):
-        scene(level, build_body(recipe, field, n, peak, folder))
+        scene(level, build_body(recipe, field, n, peak, folder), recipe)
     else:
-        load(folder + "/DA_Planet")
+        body = load(folder + "/DA_Planet")
+        if "gas" not in recipe and not body.get_editor_property("terrain").get_editor_property("match_terrain_triangles"):
+            place_on_surface(body, folder, recipe)
+        # Shading-only upgrades do not require another terrain bake.
+        water = underwater(body, recipe, folder)
+        if water:
+            levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+            if not levels.load_level(level):
+                raise RuntimeError(f"Cannot open {level}")
+            actors = ue.get_editor_subsystem(ue.EditorActorSubsystem).get_all_level_actors()
+            rig, = (a for a in actors if isinstance(a, ue.PerihelionSkyRig))
+            if rig.get_editor_property("underwater_material") != water:
+                rig.set_editor_property("underwater_material", water)
+                if not levels.save_current_level():
+                    raise RuntimeError(f"Cannot save {level}")
         ue.log("[planet-lab] using existing map")
     ue.log("[planet-lab] built " + level)
 

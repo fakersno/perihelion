@@ -15,11 +15,48 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 > （`unreal/Source/` 下的 `Perihelion` / `PerihelionEditor` / `PerihelionShaders` 模块、`unreal/Shaders/`、
 > `unreal/Config/`、`unreal/Perihelion.uproject`）。Unreal 工程中的 Content 资产、第三方插件与引擎二进制不包含在仓库中。
 >
-> **AI 设计入口**　[Planet Lab 使用说明](docs/PLANET_LAB_ZH.md) · [Codex 美术指导技能](.agents/skills/planet-art-director/SKILL.md) · [八份星球配方](unreal/Tools/planet_lab/examples/)
+> **AI 设计入口**　[Planet Lab 使用说明](docs/PLANET_LAB_ZH.md) · [Codex 美术指导技能](.agents/skills/planet-art-director/SKILL.md) · [十份星球配方](unreal/Tools/planet_lab/examples/)
 >
 > 由当前对话里的多模态 AI 负责理解描述、看图选稿和修改设计。生成器在本地校验 JSON、烘焙地形、生成预览并可调用 UE 拍摄。仓库不含模型权重、推理服务或训练代码。
 
-## Planet Lab · AI 设计的四个世界
+## Planet Lab · 自由探索
+
+[澜针海](unreal/Tools/planet_lab/examples/koru.json) 保留了潟湖和潮间带，沿岸分布湿岩、灌丛和蕨类。[绛翼浮屿](unreal/Tools/planet_lab/examples/soryn.json) 改为风化断崖与干草高地，移除了悬空山体和高饱和度的帆树。两颗岩石星都可以步行、潜泳、上浮、起飞和着陆。
+
+两颗星球复用工程中的扫描岩石、植物和草甸材质。默认海草由现有高草模拟。可在 [生态配方](docs/PLANET_LAB_ZH.md#写实海岸与高地) 中换用已通过 Bridge 或 Fab 导入的静态网格。已有本地 UE 工程和运行时资产时，可按[启动说明](docs/PLANET_LAB_ZH.md#自由探索)运行独立关卡。
+
+| 澜针海 · 新版海岸 | 绛翼浮屿 · 新版高地 |
+| --- | --- |
+| [![澜针海海岸](media/exploration/koru_coast.png)](media/exploration/koru_coast.png) | [![绛翼浮屿高地](media/exploration/soryn_highland.png)](media/exploration/soryn_highland.png) |
+
+<details>
+<summary>查看两颗星球的第一人称实机对比与帧率</summary>
+
+两版的高度场逐字节一致。陆地复用旧关卡保存的出生方向，潜水复用同一海岸起点。下表为相同输入序列的同一时刻，点击查看 UE 原图。克隆后也可在浏览器打开 [交互对比页](media/exploration/index.html) 拖动分界线。
+
+| 路线 | 旧版 | 新版 |
+| --- | --- | --- |
+| 澜针海 · 陆地 | ![旧版山坡](media/exploration/koru_ground_before.png) | ![新版山坡](media/exploration/koru_ground_after.png) |
+| 澜针海 · 潜水 | ![旧版潟湖](media/exploration/koru_sea_before.png) | ![新版潟湖](media/exploration/koru_sea_after.png) |
+| 绛翼浮屿 · 陆地 | ![旧版高地](media/exploration/soryn_ground_before.png) | ![新版高地](media/exploration/soryn_ground_after.png) |
+| 绛翼浮屿 · 潜水 | ![旧版浅海](media/exploration/soryn_sea_before.png) | ![新版浅海](media/exploration/soryn_sea_after.png) |
+
+UE 5.8 独立游戏进程，RTX 5070 Laptop GPU，1440 × 1080，关闭光线追踪。截图与计时分开运行。下列数字是两次无截图测试各自的平均 FPS。陆地包含步行和起飞，海岸往返包含步行、潜水、上浮、飞行和着陆。潜水段取自同一轮海岸往返。短时测量会受本机负载影响。
+
+| 线路 | 旧版 FPS | 新版 FPS |
+| --- | ---: | ---: |
+| 澜针海 · 陆地 | 92.7 / 80.8（均值 86.8） | 111.9 / 110.6（均值 111.3） |
+| 澜针海 · 海岸往返 | 91.7 / 81.0（均值 86.4） | 98.4 / 103.8（均值 101.1） |
+| 澜针海 · 潜水段 | 103.4 / 91.2（均值 97.3） | 113.8 / 114.8（均值 114.3） |
+| 绛翼浮屿 · 陆地 | 99.4 / 95.6（均值 97.5） | 117.1 / 123.0（均值 120.1） |
+| 绛翼浮屿 · 海岸往返 | 124.3 / 122.6（均值 123.5） | 126.1 / 120.3（均值 123.2） |
+| 绛翼浮屿 · 潜水段 | 129.5 / 129.2（均值 129.4） | 133.7 / 128.9（均值 131.3） |
+
+[查看帧数、计时区间、出生坐标和输入序列](media/exploration/performance.json)
+
+</details>
+
+## Planet Lab · 四个实机示例
 
 这四张图来自 UE 5.8 独立关卡的游戏画面，分辨率为 1440 × 1080。点击图片可查看原图，点击星球名称可查看生成配方。
 

@@ -44,6 +44,8 @@ public:
 	 * (NEAR_GROUND_CODE in Tools/build_slice.py), the land showed its 8 m lattice. Change one and change the other.)
 	 */
 	double HeightM(const FVector& UnitDirection) const;
+	/** Radial intersection with the two planar triangles of the visible, unmorphed height cell. */
+	double TriangleHeightM(const FVector& UnitDirection, double RadiusM) const;
 	/** A native grid sample in metres, including the two-cell apron used by the GPU. */
 	double GridHeightM(int32 Face, int32 I, int32 J) const;
 	/** One of the maps along a direction, 0..1. */

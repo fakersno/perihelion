@@ -12,13 +12,33 @@ if __package__:
     from .planet_lab_tests import example
 else:
     from planet_lab_tests import example
-from planet_lab import botany, formations, recipe
-from planet_lab.__main__ import draft, merge
+from planet_lab import botany, formations, geology, recipe
+from planet_lab.__main__ import draft, merge, play_command
 from planet_lab.capture import _photos
 from planet_lab.gallery import gallery
 
 
 class PlanetWonders(unittest.TestCase):
+    def test_coastal_ecology(self):
+        for name in ("koru", "soryn"):
+            design = example(name)
+            original = dict(design)
+            original.pop("ecology")
+            for patch in ({"sea_fraction": 0}, {"ecology": {"biome": "none"}},
+                          {"ecology": {"seabed": ["/Game/../Other"]}},
+                          {"habitat": example("vael")["habitat"]},
+                          {"ecology": {"turbidity": -.1}}):
+                with self.assertRaises(ValueError):
+                    recipe.validate(merge(design, patch))
+            library = {"ecology": {"seabed": ["/Game/Megascans/3D_Assets/Reef/SM_Reef"]}}
+            revised = recipe.validate(merge(design, library))
+            self.assertEqual(_photos(design), _photos(revised))
+            self.assertNotEqual(recipe.key(design, b""), recipe.key(revised, b""))
+            self.assertFalse("habitat" in design or "arch" in design)
+            self.assertNotEqual(recipe.key(design, b""), recipe.key(original, b""))
+            self.assertEqual(geology.encode(geology.generate(design, 128)[0]),
+                             geology.encode(geology.generate(original, 128)[0]))
+
     def test_recipe_families(self):
         giant, rock = example("orison"), example("opal")
         for design, patch in (
@@ -75,7 +95,7 @@ class PlanetWonders(unittest.TestCase):
                 xyz, rgba, indices = map(np.asarray, mesh)
                 self.assertEqual(rgba.shape, (len(xyz), 4))
                 self.assertTrue(np.all((rgba >= 0) & (rgba <= 1)))
-                self.assertLess(xyz[:, 2].min(), 0)  # roots below ground
+                self.assertLess(xyz[:, 2].min(), 0)
                 self.assertGreater(xyz[:, 2].max(), .9 * (arch["height_m"] if name == "arch" else 1))
                 np.testing.assert_array_equal(np.unique(indices), np.arange(len(xyz)))
                 faces = indices.reshape(-1, 3)
@@ -86,18 +106,37 @@ class PlanetWonders(unittest.TestCase):
                 self.assertTrue(all(count == edges[v, u] == 1 for (u, v), count in edges.items()))
 
     def test_capture_targets(self):
-        for name in ("orison", "opal", "solace", "vael"):
+        for name in ("orison", "opal", "solace", "vael", "koru", "soryn"):
             design = example(name)
             shots = [line.split("|") for line in _photos(design).splitlines()]
             self.assertEqual([s[0] for s in shots], ["orbit", "dusk", "detail"])
             self.assertTrue(all(len(s) == 9 and s[2] == "lab_" + design["id"] for s in shots))
-            focus = design.get("arch") or design.get("habitat") or {"direction": [1, .1, .15]}
+            focus = design.get("ecology") or design.get("arch") or design.get("habitat") or {"direction": [1, .1, .15]}
             expected = np.array(focus["direction"])
             target = np.fromstring(shots[2][5].removeprefix("at:"), sep=",")
             np.testing.assert_allclose(target[:3], expected / np.linalg.norm(expected), atol=1e-7)
             if "ring" in design:
                 bare = {k: v for k, v in design.items() if k != "ring"}
                 self.assertGreater(float(shots[0][4]), float(_photos(bare).split("|")[4]))
+
+    def test_coast_and_landing(self):
+        if __package__:
+            from .planet_coast import coast
+        else:
+            from planet_coast import coast
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("koru", "soryn"):
+                design = example(name)
+                record = draft(design, 256, folder)
+                heights = Path(record["folder"]) / "terrain.ephf"
+                self.assertAlmostEqual(record["metrics"]["sea_fraction"], design["sea_fraction"], places=3)
+                np.testing.assert_allclose(np.linalg.norm(coast(heights)), 1.)
+                self.assertEqual(coast(heights), coast(heights))
+                with self.assertRaises(ValueError):
+                    recipe.validate(merge(design, {"vista": {"fov": "80|quit"}}))
+            with self.assertRaises(ValueError):
+                play_command(None, folder, "../other_level")
 
     def test_giant_drafts_and_mixed_gallery(self):
         with tempfile.TemporaryDirectory() as tmp:

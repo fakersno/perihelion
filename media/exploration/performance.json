@@ -1,0 +1,225 @@
+{
+  "gpu": "RTX 5070 Laptop GPU",
+  "engine": "UE 5.8",
+  "resolution": [
+    1440,
+    1080
+  ],
+  "ray_tracing": false,
+  "screenshots": false,
+  "source": "Perihelion drive, elapsed frames / seconds, two runs per route",
+  "worlds": {
+    "koru": {
+      "before": "koru_494d9512a6a6",
+      "after": "koru_72238ddcccbf",
+      "land": {
+        "before": [
+          {
+            "all": {
+              "frames": 608,
+              "seconds": 6.556,
+              "fps": 92.7
+            }
+          },
+          {
+            "all": {
+              "frames": 530,
+              "seconds": 6.562,
+              "fps": 80.8
+            }
+          }
+        ],
+        "after": [
+          {
+            "all": {
+              "frames": 730,
+              "seconds": 6.523,
+              "fps": 111.9
+            }
+          },
+          {
+            "all": {
+              "frames": 723,
+              "seconds": 6.535,
+              "fps": 110.6
+            }
+          }
+        ],
+        "start": [
+          0.987173,
+          -0.057943,
+          0.148766
+        ],
+        "altitude_m": 9.0,
+        "input": "none:1,w:1,w+shift:1,fly+space:2,fly+w:1,fly:0.6"
+      },
+      "coast": {
+        "before": [
+          {
+            "all": {
+              "frames": 2240,
+              "seconds": 24.423,
+              "fps": 91.7
+            },
+            "dive": {
+              "frames": 580,
+              "seconds": 5.61,
+              "fps": 103.4
+            }
+          },
+          {
+            "all": {
+              "frames": 1977,
+              "seconds": 24.418,
+              "fps": 81.0
+            },
+            "dive": {
+              "frames": 510,
+              "seconds": 5.594,
+              "fps": 91.2
+            }
+          }
+        ],
+        "after": [
+          {
+            "all": {
+              "frames": 2404,
+              "seconds": 24.427,
+              "fps": 98.4
+            },
+            "dive": {
+              "frames": 645,
+              "seconds": 5.666,
+              "fps": 113.8
+            }
+          },
+          {
+            "all": {
+              "frames": 2534,
+              "seconds": 24.404,
+              "fps": 103.8
+            },
+            "dive": {
+              "frames": 646,
+              "seconds": 5.625,
+              "fps": 114.8
+            }
+          }
+        ],
+        "start": [
+          0.397147506,
+          0.89667226,
+          -0.195583017
+        ],
+        "altitude_m": 3.3,
+        "input": "none:1,w:6,w+lookd:2,ctrl+w+lookd:1.6,space+looku:2,looku:1.6,fly+space:2,fly+s:1.85,fly:0.4,none:6"
+      }
+    },
+    "soryn": {
+      "before": "soryn_2779f3961b18",
+      "after": "soryn_c97681607699",
+      "land": {
+        "before": [
+          {
+            "all": {
+              "frames": 650,
+              "seconds": 6.54,
+              "fps": 99.4
+            }
+          },
+          {
+            "all": {
+              "frames": 627,
+              "seconds": 6.56,
+              "fps": 95.6
+            }
+          }
+        ],
+        "after": [
+          {
+            "all": {
+              "frames": 766,
+              "seconds": 6.544,
+              "fps": 117.1
+            }
+          },
+          {
+            "all": {
+              "frames": 804,
+              "seconds": 6.536,
+              "fps": 123.0
+            }
+          }
+        ],
+        "start": [
+          0.85627428,
+          -0.44397899,
+          0.26396405
+        ],
+        "altitude_m": 162.2,
+        "input": "none:1,w:1,w+shift:1,fly+space:2,fly+w:1,fly:0.6"
+      },
+      "coast": {
+        "before": [
+          {
+            "all": {
+              "frames": 3037,
+              "seconds": 24.433,
+              "fps": 124.3
+            },
+            "dive": {
+              "frames": 585,
+              "seconds": 4.519,
+              "fps": 129.5
+            }
+          },
+          {
+            "all": {
+              "frames": 3001,
+              "seconds": 24.481,
+              "fps": 122.6
+            },
+            "dive": {
+              "frames": 583,
+              "seconds": 4.513,
+              "fps": 129.2
+            }
+          }
+        ],
+        "after": [
+          {
+            "all": {
+              "frames": 3080,
+              "seconds": 24.423,
+              "fps": 126.1
+            },
+            "dive": {
+              "frames": 631,
+              "seconds": 4.721,
+              "fps": 133.7
+            }
+          },
+          {
+            "all": {
+              "frames": 2937,
+              "seconds": 24.416,
+              "fps": 120.3
+            },
+            "dive": {
+              "frames": 579,
+              "seconds": 4.493,
+              "fps": 128.9
+            }
+          }
+        ],
+        "start": [
+          0.931522305,
+          0.264562832,
+          -0.249544994
+        ],
+        "altitude_m": 3.0,
+        "input": "none:1,w:6,w+lookd:2,ctrl+w+lookd:1.6,space+looku:2,looku:1.6,fly+space:2,fly+s:1.85,fly:0.4,none:6"
+      }
+    }
+  }
+}

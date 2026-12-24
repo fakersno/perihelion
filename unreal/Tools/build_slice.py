@@ -3381,8 +3381,8 @@ def make_effects():
 
 
 UNDERWATER_CODE = r"""
-// Under the sea. Scene: what was drawn, before the camera's own effects (pre-exposed: 0.18 is about mid grey
-// on screen). WP: the surface drawn behind this pixel (cm). Cam: the eye. SeaCentre, SeaRadiusCm: the sea now
+// Under the sea. UE undoes pre-exposure on PostProcessInput0 and restores it on the output.
+// Scene is in physical units. WP: the surface drawn behind this pixel (cm). Cam: the eye. SeaCentre, SeaRadiusCm: the sea now
 // (a sphere, raised by the tide). Light: the light falling on the sea, lux (sun and sky by day, moon and sky by
 // night). Chop: the moving wave map (height in alpha, third coordinate time), for the caustics.
 // The way this pixel looks, from the camera (V points back at it). Where nothing was drawn (open sky) the
@@ -3414,8 +3414,10 @@ float water = min(dist, tSurf) * 0.01;                      // metres of water t
 // Numbers for coastal shelf water (docs/research/ocean_and_underwater.md 3.7): c, how fast an image fades
 // (absorption plus scattering), and Kd, how fast daylight is lost going down (over mu = 0.8, the slant of the
 // light under the surface). Red is gone by five metres; blue-green fades to dark teal by fifteen or twenty.
-float3 sigma = float3(0.60, 0.38, 0.35);
-float3 Kd = float3(0.46, 0.19, 0.14) / 0.8;
+float3 sigma = float3(0.60, 0.38, 0.35) * Turbidity;
+// Clear lagoons also lose less downward irradiance. Keep absorption even
+// in very clear water, and keep the original shelf curve at 0.42 and up.
+float3 Kd = float3(0.46, 0.19, 0.14) / 0.8 * clamp(Turbidity/.42,.38,1.);
 float3 through = exp(-sigma * water);
 // The water's own glow, light scattered toward the eye: a cold teal near the surface going to deep blue
 // lower down (gently: the light that reaches ten metres is still most of what the eye adapts to), and by
@@ -3426,7 +3428,7 @@ float3 deepWater = float3(0.0033, 0.017, 0.028);
 // It is a real brightness, lit by the light on the sea: the camera's exposure then treats it as it treats
 // everything else. (Given as a fixed brightness on screen, the meter could not move it and ran away: black at
 // night, the seabed burned white by day, a white flash on going in or coming out.)
-float3 glow = lerp(deepWater, shallowWater, exp(-under * 0.07)) * Bright * Light / 3.14159 * View.PreExposure;
+float3 glow = lerp(deepWater, shallowWater, exp(-under * 0.07)) * Bright * Light / 3.14159;
 float3 colour;
 if (toSurface)
 {
@@ -3467,7 +3469,8 @@ else
     float net = pow(saturate(1.0 - lap * CausticGain), 3.0);
     // Strongest in the shallows under a high sun, gone by twenty metres.
     float sunUp = saturate(dot(upP, normalize(SunDir.xyz)));
-    float focus = net * sunUp * Light * exp(-bedDepth * 0.12);
+    // Scene already contains the light on the seabed. Caustics modulate that light.
+    float focus = net * sunUp * exp(-bedDepth * 0.12);
     float3 lit = Scene.rgb * exp(-Kd * 0.5 * bedDepth) * (0.6 + 0.9 * focus);
     colour = lit * through + glow * (1.0 - through);
 }
@@ -3481,11 +3484,13 @@ return min(colour, 60000.0);
 """
 
 
-def make_underwater_material():
+def make_underwater_material(folder=None, chop_anim=None, turbidity=1.):
     """The view from under the sea (APerihelionSkyRig's post-process while the eye is below the water)."""
-    waves = water_maps()
-    path = f"{ROOT}/Materials/M_Underwater"
-    stamp = stamp_of("underwater-v10", UNDERWATER_CODE, waves["chop_anim"], WAVE_LOOP_S, WAVE_LOOP_METRES)
+    if chop_anim is None:
+        chop_anim = water_maps()["chop_anim"]
+    folder = folder or f"{ROOT}/Materials"
+    path = f"{folder}/M_Underwater"
+    stamp = stamp_of("underwater-v11", UNDERWATER_CODE, turbidity, chop_anim, WAVE_LOOP_S, WAVE_LOOP_METRES)
     kept = unchanged(path, stamp)
     if kept:
         return kept
@@ -3493,7 +3498,7 @@ def make_underwater_material():
     if material:
         EDIT.delete_all_material_expressions(material)
     else:
-        material = TOOLS.create_asset("M_Underwater", f"{ROOT}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+        material = TOOLS.create_asset("M_Underwater", folder, unreal.Material, unreal.MaterialFactoryNew())
     material.set_editor_property("material_domain", unreal.MaterialDomain.MD_POST_PROCESS)
     material.set_editor_property("blendable_location", unreal.BlendableLocation.BL_SCENE_COLOR_BEFORE_DOF)
     row = [0]
@@ -3517,7 +3522,7 @@ def make_underwater_material():
     scene = expr(unreal.MaterialExpressionSceneTexture)
     scene.set_editor_property("scene_texture_id", unreal.SceneTextureId.PPI_POST_PROCESS_INPUT0)
     chop = expr(unreal.MaterialExpressionTextureObject)
-    chop.set_editor_property("texture", waves["chop_anim"])
+    chop.set_editor_property("texture", chop_anim)
     chop.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
     sources = [("Scene", scene, "Color"), ("WP", expr(unreal.MaterialExpressionWorldPosition), ""),
                ("Cam", expr(unreal.MaterialExpressionCameraPositionWS), ""), ("Time", expr(unreal.MaterialExpressionTime), ""),
@@ -3525,6 +3530,7 @@ def make_underwater_material():
                ("SeaCentre", vector("SeaCentre", (0.0, 0.0, 0.0)), ""), ("SeaRadiusCm", scalar("SeaRadiusCm", 500000.0), ""),
                ("SunDir", vector("SunDir", (0.0, 0.0, 1.0)), ""), ("Light", scalar("Light", 100000.0), ""), ("Bright", scalar("Bright", 1.0), ""),
                ("Chop", chop, ""), ("WaveLoop", scalar("WaveLoop", WAVE_LOOP_S), ""), ("WaveLoopMetres", scalar("WaveLoopMetres", WAVE_LOOP_METRES), ""),
+               ("Turbidity", scalar("Turbidity", turbidity), ""),
                ("CausticMetres", scalar("CausticMetres", 3.5), ""), ("CausticGain", scalar("CausticGain", 9.0), "")]
     custom = expr(unreal.MaterialExpressionCustom, -300)
     inputs = []
@@ -3738,7 +3744,8 @@ def fix_foliage_materials(mesh, destination, every_slot=False):
         path = f"{destination}/{name}"
         instance = ASSETS.load_asset(path) if ASSETS.does_asset_exist(path) else TOOLS.create_asset(
             name, destination, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
-        EDIT.set_material_instance_parent(instance, FOLIAGE_PARENT)
+        # Lab can import an individual plant outside the full System build.
+        EDIT.set_material_instance_parent(instance, FOLIAGE_PARENT or foliage_parent())
         EDIT.set_material_instance_texture_parameter_value(instance, "BaseColor", colour)
         if normal:
             EDIT.set_material_instance_texture_parameter_value(instance, "Normal", normal)

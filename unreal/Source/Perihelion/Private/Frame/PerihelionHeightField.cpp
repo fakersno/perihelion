@@ -64,6 +64,32 @@ double UPerihelionHeightField::HeightM(const FVector& UnitDirection) const
 	return LowM + (HighM - LowM) * Interpolate(Face, I, J, Fu, Fv, true) / 65535.0;
 }
 
+double UPerihelionHeightField::TriangleHeightM(const FVector& UnitDirection, double RadiusM) const
+{
+	int32 Face, I, J;
+	double Fu, Fv;
+	Spot(UnitDirection, Face, I, J, Fu, Fv);
+	const FVector* Axes = FaceAxes[Face];
+	const double Step = UE_DOUBLE_HALF_PI / Resolution;
+	const double Left = FMath::Tan(I * Step - UE_DOUBLE_PI * .25);
+	const double Bottom = FMath::Tan(J * Step - UE_DOUBLE_PI * .25);
+	const double Right = FMath::Tan((I + 1) * Step - UE_DOUBLE_PI * .25);
+	const double Top = FMath::Tan((J + 1) * Step - UE_DOUBLE_PI * .25);
+	const double Depth = FVector::DotProduct(UnitDirection, Axes[0]);
+	const double U = (FVector::DotProduct(UnitDirection, Axes[1]) / Depth - Left) / (Right - Left);
+	const double V = (FVector::DotProduct(UnitDirection, Axes[2]) / Depth - Bottom) / (Top - Bottom);
+	// AddQuad splits from (0,0) to (1,1). In cube-face projection reciprocal
+	// depth is affine inside each triangle, even on very steep cliffs.
+	auto InverseDepth = [&](int32 X, int32 Y, double A, double B)
+	{
+		return FMath::Sqrt(1. + A*A + B*B) / (RadiusM + GridHeightM(Face, X, Y));
+	};
+	const double Edge = U > V ? InverseDepth(I+1, J, Right, Bottom) : InverseDepth(I, J+1, Left, Top);
+	const double Inverse = (1.-FMath::Max(U,V)) * InverseDepth(I, J, Left, Bottom)
+		+ FMath::Abs(U-V) * Edge + FMath::Min(U,V) * InverseDepth(I+1, J+1, Right, Top);
+	return 1. / (Inverse * Depth) - RadiusM;
+}
+
 double UPerihelionHeightField::GridHeightM(const int32 Face, const int32 I, const int32 J) const
 {
 	return LowM + (HighM - LowM) * GridSample(Face, I, J) / 65535.0;

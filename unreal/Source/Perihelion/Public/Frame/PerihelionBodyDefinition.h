@@ -99,6 +99,8 @@ struct FPerihelionTerrainSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain") int32 Seed = 1;
 	/** Grid quads along one cube-face edge. 768 gives about 1 m spacing on a 500 m planet. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain") int32 FaceResolution = 768;
+	/** For a baked surface rendered directly, without the cubic near-ground grid. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain") bool bMatchTerrainTriangles = false;
 	/** The visible terrain is cut into this many Nanite chunks along each face edge (about 100 m each on Dawnhollow). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain") int32 RenderChunksPerFace = 8;
 	/** Collision is cut into this many chunks along each face edge. */
@@ -257,6 +259,8 @@ public:
 	/** Sphere of influence: inside it this body is the reference frame. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body") double InfluenceRadiusM = 1900.0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body") bool bBreathable = false;
+	/** Optional planet-local drop point. Zero keeps the usual start direction. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body") FVector LandingDirection = FVector::ZeroVector;
 
 	/** Parent to orbit. None = the system's centre. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Orbit") FName ParentId;

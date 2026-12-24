@@ -435,6 +435,7 @@ void APerihelionPlayer::UpdateLoading()
 		}
 		FParse::Value(FCommandLine::Get(), TEXT("PerihelionRecord="), RecordDir);
 		FParse::Value(FCommandLine::Get(), TEXT("PerihelionRecordFrom="), RecordFrom);
+		FParse::Value(FCommandLine::Get(), TEXT("PerihelionRecordInterval="), RecordInterval);
 	}
 	if (Hud.IsValid())
 	{
@@ -579,6 +580,11 @@ void APerihelionPlayer::PlaceAtStart()
 	}
 	// Low coastal meadow on the solar bake. The ordinary slice keeps its configured start.
 	FVector StartDirection = Body->BodyId() == TEXT("earth") ? FVector(-.04989264, -.95574855, -.28992315) : Settings->StartDirection;
+	// A generated world carries its own dry landing site. Explicit travel/test coordinates still win.
+	if (!Body->Definition->LandingDirection.IsNearlyZero())
+	{
+		StartDirection = Body->Definition->LandingDirection;
+	}
 	FString Override;
 	if (FParse::Value(FCommandLine::Get(), TEXT("PerihelionStart="), Override, false))      // (a list: do not stop at its commas)
 	{
@@ -1998,13 +2004,14 @@ void APerihelionPlayer::RunDrive(const float DeltaSeconds)
 		DriveSaid = 0.f;
 	}
 	double HeightM = 0.0;
-	if (const APerihelionBody* Body = Frames ? Frames->GetReference() : nullptr; Body && Body->Definition)
+	const APerihelionBody* Body = Frames ? Frames->GetReference() : nullptr;
+	if (Body && Body->Definition)
 	{
 		const FVector Local = Body->GetActorTransform().InverseTransformPosition(GetActorLocation());
 		HeightM = (Local.Size() - FPerihelionTerrain::SurfacePointCm(*Body->Definition, Local.GetSafeNormal()).Size() - CapsuleHalfHeight) / 100.0;
 	}
 	DriveHighest = FMath::Max(DriveHighest, static_cast<float>(HeightM));
-	if (!RecordDir.IsEmpty() && DriveClock >= RecordFrom)
+	if (!RecordDir.IsEmpty() && DriveClock >= RecordFrom + RecordFrame * FMath::Max(0.f, RecordInterval))
 	{
 		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("%s/f_%05d.png"), *RecordDir, RecordFrame++), false, false);
 	}
@@ -2013,9 +2020,10 @@ void APerihelionPlayer::RunDrive(const float DeltaSeconds)
 	{
 		DriveSaid = 0.1f;
 		const FVector Up = GetActorUpVector();
-		UE_LOG(LogTemp, Display, TEXT("Perihelion drive: %.2f s [%s] along %.2f m/s, rising %.2f m/s, %.2f m up, fuel %.0f%%, %s, jets %.2f, eye %.1f cm, wider %.1f deg, lean %.2f deg, %s | %s"),
+		UE_LOG(LogTemp, Display, TEXT("Perihelion drive: %.2f s [%s] along %.2f m/s, rising %.2f m/s, %.2f m up, fuel %.0f%%, %s, jets %.2f, eye %.1f cm, wider %.1f deg, lean %.2f deg, %s | %s, SeaDepthCm=%.2f Submerged=%.3f bEyeUnder=%d BodyId=%s"),
 			DriveClock, *Drive[DriveAt].Value, FVector::VectorPlaneProject(Move->Velocity, Up).Size() / 100.0, FVector::DotProduct(Move->Velocity, Up) / 100.0,
 			HeightM, Fuel * 100.f, bFreeFlight ? TEXT("free flight") : Move->IsMovingOnGround() ? TEXT("on the ground") : TEXT("in the air"), JetThrust,
-			ViewDrop + StepLag, FovKick, ViewRoll, *GroundUnderfoot().ToString(), Audio ? *Audio->Report() : TEXT("no sound"));
+			ViewDrop + StepLag, FovKick, ViewRoll, *GroundUnderfoot().ToString(), Audio ? *Audio->Report() : TEXT("no sound"),
+			SeaDepthCm, Submerged, bEyeUnder ? 1 : 0, Body ? *Body->BodyId().ToString() : TEXT("none"));
 	}
 }

@@ -59,7 +59,47 @@ python Tools/planet_lab gallery $a.key $b.key
 | [暮晶林](../unreal/Tools/planet_lab/examples/opal.json) | 用 `habitat.direction` 与 `radius_deg` 指定群落区域。多个 `prism` 层分别设置晶体高度、颜色和发光强度。棱角处保留硬法线 |
 | [绯伞泽](../unreal/Tools/planet_lab/examples/vael.json) | `canopy` 与 `frond` 分成伞冠和林下层。不同种类共享斑块，部分蕨类优先在伞冠附近取样。每一层通过最小间距限制拥挤，随后根据水位、霜盖和坡度筛选 |
 
-每个 `species` 条目的 `count` 是候选数，实际数量见 `build.log`。每层最多复用三种有种子变化的模型，交由 UE 实例化渲染。近景优先对准岩拱，其次是群落，最后才是首个地标。离线双球图只表现地形、环和云带，岩拱、晶体和植物需要实机拍摄。群落是静态分布，未模拟生长、食物链或物种演替。实例和岩拱目前不参与碰撞。
+每个 `species` 条目的 `count` 是候选数，实际数量见 `build.log`。每层最多复用三种有种子变化的模型，交由 UE 实例化渲染。近景优先对准生态区域、岩拱或群落，未指定时对准首个地标。`vista` 可调整近景机位、朝向与视场角。离线双球图只表现地形、环和云带，岩拱、晶体和植物需要实机拍摄。群落是静态分布，未模拟生长、食物链或物种演替。
+
+## 写实海岸与高地
+
+[澜针海](../unreal/Tools/planet_lab/examples/koru.json) 的潟湖、潮间带和蕨丛用 `lagoon`。 [绛翼浮屿](../unreal/Tools/planet_lab/examples/soryn.json) 的断崖、干草坡和矮灌丛用 `highland`。两者均保留原有种子与海岸线。地貌由高度场生成，植被与岩石复用现成资产。大型岩壁、礁石有碰撞。小碎石和植物只作装饰，近景和中景的加载半径分别为 38 米和 160 米。水下沿用工程高草资产模拟海草，并按水深限制生长。每颗星球可单独调整 `turbidity`，值越小，水下能见度越高。
+
+使用 `ecology` 需要有海洋的岩石星。同一份配方不能同时启用 `arch` 或 `habitat`。默认需要 Vesper 的碰撞岩壁、M_Stone、M_Grass、草丛与地表扫描贴图，以及本地 Poly Haven 模型库中的 `searsia_lucida`、`fern_02` 和 `celandine_01`。首次导入前，可用 `python Tools/fetch_polyhaven_alpha.py` 为已下载的模型补齐叶片透明贴图。仓库不分发模型或贴图。
+
+若使用 Bridge 或 Fab，在 UE 导入资源并确认尺度、材质、叶片遮罩和实例化效果后，把静态网格的包路径写入以下数组。每项接受 1 至 6 条路径，省略的项继续使用工程默认库。单独改资源列表会得到新的构建目录。
+
+| 配方字段 | 用途 |
+| --- | --- |
+| `ecology.shore_rocks` | 潮间带与浅水碎岩 |
+| `ecology.scrub` | 陆上灌木 |
+| `ecology.understory` | 地表蕨类和草本 |
+| `ecology.seabed` | 水下植被 |
+
+例如，将 `{"ecology":{"seabed":["/Game/Megascans/3D_Assets/Reef/SM_Reef"]}}` 保存为补丁。请先把示例路径改为本地实际的静态网格路径。构建时使用 `--patch` 应用补丁。资源缺失或类型不符时构建会报错。
+
+## 自由探索
+
+在已编译的本地工程中运行以下命令。工作目录为 `unreal/`。将 `koru` 换成 `soryn` 可进入高地。旧版岩石星需重新构建以写入落点和水下材质。
+
+```powershell
+$world = python Tools/planet_lab build Tools/planet_lab/examples/koru.json --size 512 --capture | ConvertFrom-Json
+python Tools/planet_lab play $world.key
+```
+
+角色从地标附近较平缓的干地开始。用 WASD 移动，Shift 加速，V 切换自由飞行，空格上升，左 Ctrl 下降。退出飞行后步行入水，左 Ctrl 下潜，空格上浮。启动器只打开选中的 Lab 关卡，保留 System 启动设置。`play` 加 `--dry-run` 可只检查地图与启动参数。
+
+测试用的海岸起点由高度场选取，与正常出生点分开。下列命令依次检查出生、海岸往返、无截图实测帧率和固定镜头 GPU 开销。每次运行请使用新的输出目录。
+
+```powershell
+$run = "Saved/PlanetQA/$(Get-Date -Format yyyyMMdd-HHmmss)"
+python Tests/planet_explore.py $run $world.folder
+python Tests/planet_explore.py $run $world.folder --shore
+python Tests/planet_explore.py "$run/realtime" $world.folder --shore --realtime
+python Tests/planet_lab_profile.py "$run/profile" $world.folder
+```
+
+海岸检查要求角色按顺序步行、没过眼睛、上浮、飞行和落回干地，并核对水下曝光。实时模式根据 UE 日志时间与帧计数统计各段帧率。若改版后安全落点变化，可将 `--shore` 改为 `--start X Y Z`，传入 `Tests/planet_lab_assets.py` 从旧关卡回读的落点方向，复测同一段陆地路线。请核对两次日志中的实际出生高度。固定镜头测试使用 UE CSV Profiler，单独记录每次切镜后 1.1 至 3.25 秒的稳定帧。
 
 ## 在本机 UE 验证
 

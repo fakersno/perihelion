@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -17,7 +18,7 @@ import cube
 from planet_lab import geology, recipe
 from planet_lab.capture import _photos
 from planet_lab.gallery import gallery
-from planet_lab.__main__ import merge
+from planet_lab.__main__ import merge, play_command
 
 
 def example(name="brine"):
@@ -25,6 +26,39 @@ def example(name="brine"):
 
 
 class PlanetLabTests(unittest.TestCase):
+    def test_play_uses_only_matching_rocky_map(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("planet_lab.__main__.PROJECT", Path(tmp)):
+            root = Path(tmp)
+            editor = root / 'editor.exe'
+            editor.touch()
+            with self.assertRaises(ValueError):
+                play_command(editor, root, '../System')
+            for name in ('koru', 'soryn', 'orison'):
+                design = example(name)
+                label = recipe.key(design, b'field')
+                level = recipe.map_path(label)
+                folder = root / label
+                folder.mkdir()
+                (folder / 'recipe.json').write_text(json.dumps(design), encoding='utf-8')
+                (folder / 'build.json').write_text(json.dumps({'map': level}))
+                (folder / 'terrain.ephf').write_bytes(b'field')
+                if 'gas' in design:
+                    with self.assertRaises(ValueError):
+                        play_command(editor, root, label)
+                    continue
+                with self.assertRaises(ValueError):
+                    play_command(editor, root, label)
+                local_map = root / 'Content' / (level.removeprefix('/Game/') + '.umap')
+                local_map.parent.mkdir(parents=True)
+                local_map.touch()
+                args = play_command(editor, root, label)
+                self.assertEqual(args[2:4], [level, '-game'])
+                self.assertTrue(args[-1].endswith('StartBody=lab_' + name))
+                self.assertFalse(any('Photo' in a or 'Drive' in a or 'RenderOffscreen' in a for a in args))
+                (folder / 'terrain.ephf').write_bytes(b'changed')
+                with self.assertRaises(ValueError):
+                    play_command(editor, root, label)
+
     def test_bad_ai_input(self):
         for patch in ({"id": "../System"}, {"id": "a|QUIT"}, {"id": "x\n"},
                       {"version": True}, {"seed": True}, {"radius_m": float("nan")},

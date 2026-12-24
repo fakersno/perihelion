@@ -81,6 +81,10 @@ public:
 	static UStaticMesh* BuildSpecimen(const FString& PackageFolder, const FString& Name,
 		const TArray<FVector>& Points, const TArray<FLinearColor>& Colors, const TArray<int32>& Indices, float Smoothing);
 
+	/** Search outwards for a gentle, dry clearing after placing the scenery. */
+	UFUNCTION(BlueprintCallable, Category = "Perihelion")
+	static bool ChooseLandingSite(UPerihelionBodyDefinition* Definition, FVector Focus);
+
 	/** Append one instance batch. Fixed landmarks face north. Colonies follow dry, unfrozen ground. */
 	UFUNCTION(BlueprintCallable, Category = "Perihelion")
 	static int32 PlantSpecimens(UPerihelionBodyDefinition* Definition, UStaticMesh* Mesh, UMaterialInterface* Material,

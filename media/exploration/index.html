@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Perihelion · 自由探索实机对比</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1200px;padding:20px;background:#101618;color:#eaf3ee;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between;color:#b3c4c4}
+strong{font-size:13px;letter-spacing:.18em;color:#a2d8c5}
+h1{margin:0;font-weight:550;font-size:clamp(20px,3vw,30px);color:#f5f7f5}
+nav{margin:16px 0;gap:6px}
+button,a{color:inherit;font:inherit}
+button{border:1px solid #405253;background:none;border-radius:5px;cursor:pointer;padding:6px 12px}
+button:hover{background:#293839}
+button[aria-pressed=true]{color:#0c2423;background:#a4dccb;border-color:transparent}
+figure{--split:50%;position:relative;aspect-ratio:4/3;width:min(100%,max(520px,calc((100vh - 218px)*4/3)));margin:0 auto 12px;background:#090d0f;overflow:hidden;border-radius:6px}
+img,input{position:absolute;width:100%;height:100%;inset:0;margin:0}
+#old{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+figure::after{content:"";position:absolute;left:var(--split);top:0;bottom:0;border-left:1px solid #fff;pointer-events:none}
+b,output{position:absolute;top:12px;background:#0b151ac9;padding:4px 12px;border-radius:4px;font-weight:500}
+b:first-of-type{left:12px}b:last-of-type{right:12px}
+output{top:50%;left:var(--split);transform:translate(-50%,-50%);border:1px solid #fff;border-radius:30px;font-size:19px;z-index:1;pointer-events:none}
+input{opacity:0;cursor:ew-resize;touch-action:pan-y}
+figure:focus-within{outline:2px solid #a4dccb}
+footer{font-size:14px}footer a{margin-left:14px;text-underline-offset:4px}
+</style>
+<header><div><strong>PERIHELION　/　PLANET LAB</strong><h1>自由探索实机对比</h1></div>
+<span>UE 5.8　·　1440 × 1080　·　第一人称</span></header>
+<nav aria-label="选择路线">
+<button data-id="koru_ground">澜针海 · 陆地</button>
+<button data-id="koru_sea">澜针海 · 潜水</button>
+<button data-id="soryn_ground">绛翼浮屿 · 陆地</button>
+<button data-id="soryn_sea">绛翼浮屿 · 潜水</button>
+</nav>
+<figure>
+<img id="updated" alt="新版"><img id="old" alt="旧版">
+<b>旧版</b><b>新版</b><output aria-hidden="true">↔</output>
+<input type="range" min="0" max="100" value="50" aria-label="旧版画面占比">
+</figure>
+<footer><span>拖动分界线或按左右键。两侧使用相同地形、起点和输入序列。</span>
+<span><a id="first">旧版原图</a><a id="second">新版原图</a><a id="spawn">新出生点</a><a href="performance.json">实测数据</a></span></footer>
+<script>
+const buttons = document.querySelectorAll('button')
+const slider = document.querySelector('input')
+slider.oninput = () => document.querySelector('figure').style.setProperty('--split', slider.value + '%')
+function select(button) {
+  for (const b of buttons) b.setAttribute('aria-pressed', String(b === button))
+  const id = button.dataset.id
+  document.querySelector('#old').src = document.querySelector('#first').href = id + '_before.png'
+  document.querySelector('#updated').src = document.querySelector('#second').href = id + '_after.png'
+  document.querySelector('#spawn').href = id.startsWith('koru') ? 'koru_coast.png' : 'soryn_highland.png'
+}
+for (const b of buttons) b.onclick = () => select(b)
+select(buttons[0])
+</script>
+</html>

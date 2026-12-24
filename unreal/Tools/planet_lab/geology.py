@@ -66,6 +66,28 @@ def _feature(dirs, feature, q, r, warp):
         wave = np.cos(11 * np.arctan2(v, u) + 2 * d + 2 * q)
         form = (.62 + .39 * wave + .36 * r) * np.exp(-((d - .73) / .13)**2) - .28 * np.exp(-(d / .5)**2)
         mineral = .4 * np.exp(-((d - .60) / (.06 * width))**2)
+    elif kind == "lagoon":
+        # A breached crescent reef with two broken sand bars, a tidal cut
+        # on the lee side and a shallow central basin.
+        rad = np.hypot(u, v * 1.19)
+        theta = np.arctan2(v, u)
+        rim = rad - .71 - .045*np.sin(4*theta + q*3) - .052*np.sin(7*theta + 2*r)
+        edge = smooth(.26, .48, rad)
+        breakwater = edge * smooth(-.74, -.28, v + .36*u + .39*q)
+        form = -.59 * (1-smooth(.36, .69, rad))
+        form += (.79 + .62*r + .26*np.sin(14*theta)) * np.exp(-(rim/.135)**2) * breakwater
+        form += .19*np.exp(-((rim-.2)/.065)**2) * edge
+        mineral = np.exp(-((rim+.095)/(.082*width))**2) * breakwater
+    elif kind == "escarpment":
+        # The valley tapers into a fork between offset, stepped walls.
+        along = u + .19*q
+        bend = .14*np.sin(4*along) + .06*np.sin(9*along + 3*r)
+        delta = v - bend + .15*r
+        branch = .56 * np.maximum(0., along+.24)**1.32
+        edge = np.minimum(np.abs(delta), np.abs(delta-branch))
+        bench = smooth(.12, .175, edge) + .4*smooth(.29, .325, edge)
+        form = (.65*bench-.4) * (1-smooth(.39,.87,edge)) * (1 + .57*q)
+        mineral = np.exp(-((edge-.145)/(.038*width))**2) + .56*np.exp(-(edge/(.04*width))**2)
     elif kind == "mesa":
         edge = (np.abs(u)**3 + np.abs(v * 1.25)**3)**(1/3)
         form = .68 * (1 - smooth(.53, .76, edge)) + .3 * (1 - smooth(.74, 1, edge))

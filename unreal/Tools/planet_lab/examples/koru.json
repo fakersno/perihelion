@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "id": "koru",
+  "name": "澜针海",
+  "brief": "潮线下浅青色的沙纹、暗礁与海草，炭灰色礁柱围着潟湖，岸上是迎风的灌丛和草坡。",
+  "seed": 2433,
+  "radius_m": 5850,
+  "sea_fraction": 0.59,
+  "terrain": {
+    "frequency": 2.34,
+    "relief": 0.043,
+    "ridges": 0.58,
+    "terraces": 0.72,
+    "warp": 0.61,
+    "frost": 0.32
+  },
+  "landmarks": [
+    {
+      "kind": "lagoon",
+      "direction": [
+        1,
+        -0.23,
+        0.12
+      ],
+      "radius_deg": 24,
+      "strength": 1.28,
+      "rotation_deg": 16
+    },
+    {
+      "kind": "lagoon",
+      "direction": [
+        0.68,
+        0.8,
+        0.53
+      ],
+      "radius_deg": 29,
+      "strength": 1.2,
+      "rotation_deg": 32
+    },
+    {
+      "kind": "rift",
+      "direction": [
+        0.65,
+        0.53,
+        -0.74
+      ],
+      "radius_deg": 37,
+      "strength": 0.81,
+      "rotation_deg": -58
+    },
+    {
+      "kind": "crown",
+      "direction": [
+        -0.75,
+        0.2,
+        0.5
+      ],
+      "radius_deg": 43,
+      "strength": 1.13,
+      "rotation_deg": 3
+    }
+  ],
+  "palette": {
+    "low": "#48534a",
+    "high": "#7b795e",
+    "accent": "#cec4a5",
+    "ice": "#ccd2cb",
+    "sea": "#133c42",
+    "sky": "#91c1de"
+  },
+  "glow": 0.003,
+  "air": 0.73,
+  "clouds": 0.24,
+  "ecology": {
+    "biome": "lagoon",
+    "direction": [
+      1,
+      -0.23,
+      0.12
+    ],
+    "turbidity": 0.19,
+    "bedrock": "#514d46",
+    "moss": "#65693a",
+    "reed": "#444f2e",
+    "shelf": "#49583d"
+  },
+  "vista": {
+    "range_m": 1220,
+    "elevation_m": 310,
+    "aim_m": 120,
+    "bearing_deg": 12,
+    "fov": 76
+  }
+}
