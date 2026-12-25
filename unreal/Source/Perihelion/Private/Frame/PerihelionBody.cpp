@@ -66,6 +66,9 @@ void APerihelionBody::Rebuild()
 	OrbitalSurface = nullptr;
 	GlobeSurface = nullptr;
 	SurfaceChunks.Reset();
+	ScatterCollision.Reset();
+	ActiveScatterBatches = 0;
+	ScatterRadiusCm = 0.0;
 	TArray<UActorComponent*> Old = GetComponentsByTag(UActorComponent::StaticClass(), GeneratedTag);
 	for (UActorComponent* Component : Old)
 	{
@@ -251,6 +254,15 @@ void APerihelionBody::Rebuild()
 			continue;
 		}
 		UInstancedStaticMeshComponent* Instances = AddGenerated<UInstancedStaticMeshComponent>(this, Root, TEXT("Scatter"));
+		// Instance transforms are fixed in body space. Keep their enclosing local
+		// box so each orbit/rebase can transform it once per batch. Individual
+		// instance culling and the physics transforms still use the original data.
+		Instances->SetUseConservativeBounds(true);
+		if (!Batch.bCollision || (GetWorld()->IsGameWorld() && !GetWorld()->GetNavigationSystem()))
+		{
+			// Avoid a second pass over the batch to compute navigation bounds.
+			Instances->SetCanEverAffectNavigation(false);
+		}
 		Instances->SetStaticMesh(Batch.Mesh);
 		if (Batch.Material)
 		{
@@ -263,12 +275,72 @@ void APerihelionBody::Rebuild()
 		if (Batch.bCollision)
 		{
 			Instances->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+			// Restrict streaming to worlds that already build their solid ground
+			// locally. Keep full collision in the editor and for global trace tools.
+			if (GetWorld()->IsGameWorld() && !Definition->TerrainChunks.IsEmpty() && Definition->CollisionChunks.IsEmpty()
+				&& !FParse::Param(FCommandLine::Get(), TEXT("PerihelionFullScatterCollision")))
+			{
+				ScatterCollision.Add(Instances);
+				++ActiveScatterBatches;
+				const FBoxSphereBounds MeshBounds = Batch.Mesh->GetBounds();
+				for (const FTransform& Transform : Batch.Instances)
+				{
+					const FBoxSphereBounds Bounds = MeshBounds.TransformBy(Transform);
+					ScatterRadiusCm = FMath::Max(ScatterRadiusCm, Bounds.Origin.Size() + Bounds.SphereRadius);
+				}
+			}
 		}
 		if (Batch.CullDistanceM > 0.f)
 		{
 			Instances->SetCullDistances(0, FMath::RoundToInt32(Batch.CullDistanceM * 100.f));
 		}
 		Instances->AddInstances(Batch.Instances, false, false, false);
+	}
+}
+
+void APerihelionBody::UpdateScatterCollision(float DeltaTime)
+{
+	if (ScatterCollision.IsEmpty())
+	{
+		return;
+	}
+	// Moving a distant planet otherwise teleports every individual rock in
+	// Chaos each tick. Keep visuals attached and only stream the physics.
+	const auto* Frames = GetWorld()->GetSubsystem<UPerihelionFrameSubsystem>();
+	if (!Frames)
+	{
+		return;
+	}
+	double Closest = TNumericLimits<double>::Max();
+	for (const TWeakObjectPtr<UObject>& Weak : Frames->GetRiders())
+	{
+		if (const AActor* Rider = Cast<AActor>(Weak.Get()))
+		{
+			const FVector Start = Rider->GetActorLocation();
+			const FVector End = Start + CastChecked<IPerihelionFrameRider>(Weak.Get())->GetFrameVelocity() * DeltaTime;
+			Closest = FMath::Min(Closest, FMath::PointDistToSegment(GetActorLocation(), Start, End));
+		}
+	}
+	// No rider yet, or a teleport directly to the surface: restore everything
+	// in one go. During flight spread the work well outside the solid surface.
+	const double Inner = FMath::Max(ShellRadiusCm(), ScatterRadiusCm + 200000.0);
+	const bool bImmediate = Closest == TNumericLimits<double>::Max() || Closest <= Inner;
+	const int32 Previous = ActiveScatterBatches;
+	if (bImmediate || Closest < Inner + 300000.0)
+	{
+		const int32 Target = bImmediate ? ScatterCollision.Num() : FMath::Min(ActiveScatterBatches + 1, ScatterCollision.Num());
+		while (ActiveScatterBatches < Target)
+		{
+			ScatterCollision[ActiveScatterBatches++]->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+		}
+	}
+	else if (Closest > Inner + 500000.0 && ActiveScatterBatches > 0)
+	{
+		ScatterCollision[--ActiveScatterBatches]->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+	}
+	if (Previous != ActiveScatterBatches && (ActiveScatterBatches == 0 || ActiveScatterBatches == ScatterCollision.Num()))
+	{
+		UE_LOG(LogTemp, Display, TEXT("Perihelion scatter collision: %s %d/%d batches"), *BodyId().ToString(), ActiveScatterBatches, ScatterCollision.Num());
 	}
 }
 

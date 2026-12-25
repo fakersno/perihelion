@@ -10,10 +10,10 @@
 // The passes of Shaders/PerihelionOcean.usf (see there for what each does and the conventions).
 namespace
 {
-	class FOceanSpectrumCS : public FGlobalShader
+	class FOceanRowFftCS : public FGlobalShader
 	{
-		DECLARE_GLOBAL_SHADER(FOceanSpectrumCS);
-		SHADER_USE_PARAMETER_STRUCT(FOceanSpectrumCS, FGlobalShader);
+		DECLARE_GLOBAL_SHADER(FOceanRowFftCS);
+		SHADER_USE_PARAMETER_STRUCT(FOceanRowFftCS, FGlobalShader);
 		BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 			SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, H0)
 			SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, SpecA)
@@ -27,25 +27,16 @@ namespace
 		{
 			return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
 		}
-		// The passes read back what they wrote (the spectra in place, the foam from frame to frame) from half and
-		// full float textures: typed UAV loads, which every DirectX 12 card the game runs on has (D3D11 does not
-		// promise them, and the cook refuses them unasked).
-		static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& OutEnvironment)
-		{
-			FGlobalShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
-			OutEnvironment.CompilerFlags.Add(CFLAG_AllowTypedUAVLoads);
-		}
 	};
-	IMPLEMENT_GLOBAL_SHADER(FOceanSpectrumCS, "/PerihelionShaders/PerihelionOcean.usf", "SpectrumCS", SF_Compute);
+	IMPLEMENT_GLOBAL_SHADER(FOceanRowFftCS, "/PerihelionShaders/PerihelionOcean.usf", "RowFftCS", SF_Compute);
 
-	class FOceanFftCS : public FGlobalShader
+	class FOceanColumnFftCS : public FGlobalShader
 	{
-		DECLARE_GLOBAL_SHADER(FOceanFftCS);
-		SHADER_USE_PARAMETER_STRUCT(FOceanFftCS, FGlobalShader);
+		DECLARE_GLOBAL_SHADER(FOceanColumnFftCS);
+		SHADER_USE_PARAMETER_STRUCT(FOceanColumnFftCS, FGlobalShader);
 		BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 			SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, SpecA)
 			SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, SpecB)
-			SHADER_PARAMETER(uint32, Horizontal)
 		END_SHADER_PARAMETER_STRUCT()
 		static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
 		{
@@ -60,7 +51,7 @@ namespace
 			OutEnvironment.CompilerFlags.Add(CFLAG_AllowTypedUAVLoads);
 		}
 	};
-	IMPLEMENT_GLOBAL_SHADER(FOceanFftCS, "/PerihelionShaders/PerihelionOcean.usf", "FftCS", SF_Compute);
+	IMPLEMENT_GLOBAL_SHADER(FOceanColumnFftCS, "/PerihelionShaders/PerihelionOcean.usf", "ColumnFftCS", SF_Compute);
 
 	class FOceanAssembleCS : public FGlobalShader
 	{
@@ -102,8 +93,8 @@ void PerihelionRenderOcean(FRHICommandListImmediate& RHICmdList, const ERHIFeatu
 	}
 	FRDGBuilder GraphBuilder(RHICmdList, RDG_EVENT_NAME("PerihelionOcean"));
 	FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(FeatureLevel);
-	TShaderMapRef<FOceanSpectrumCS> Spectrum(ShaderMap);
-	TShaderMapRef<FOceanFftCS> Fft(ShaderMap);
+	TShaderMapRef<FOceanRowFftCS> RowFft(ShaderMap);
+	TShaderMapRef<FOceanColumnFftCS> ColumnFft(ShaderMap);
 	TShaderMapRef<FOceanAssembleCS> Assemble(ShaderMap);
 	const int32 N = PerihelionOceanTexels;
 	const FIntVector Tiles(N / 8, N / 8, 1);
@@ -124,7 +115,7 @@ void PerihelionRenderOcean(FRHICommandListImmediate& RHICmdList, const ERHIFeatu
 		FRDGTextureRef SpecB = GraphBuilder.CreateTexture(WorkDesc, TEXT("PerihelionOcean.SpecB"));
 
 		{
-			FOceanSpectrumCS::FParameters* P = GraphBuilder.AllocParameters<FOceanSpectrumCS::FParameters>();
+			FOceanRowFftCS::FParameters* P = GraphBuilder.AllocParameters<FOceanRowFftCS::FParameters>();
 			P->H0 = H0;
 			P->SpecA = GraphBuilder.CreateUAV(SpecA);
 			P->SpecB = GraphBuilder.CreateUAV(SpecB);
@@ -132,16 +123,13 @@ void PerihelionRenderOcean(FRHICommandListImmediate& RHICmdList, const ERHIFeatu
 			P->PatchM = Cascade.PatchM;
 			P->Choppiness = Cascade.Choppiness;
 			P->Gravity = Frame.Gravity;
-			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("OceanSpectrum %d", Index), Spectrum, P, Tiles);
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("OceanSpectrumAndRows %d", Index), RowFft, P, FIntVector(N, 1, 1));
 		}
-		for (const uint32 Horizontal : {1u, 0u})
 		{
-			FOceanFftCS::FParameters* P = GraphBuilder.AllocParameters<FOceanFftCS::FParameters>();
+			FOceanColumnFftCS::FParameters* P = GraphBuilder.AllocParameters<FOceanColumnFftCS::FParameters>();
 			P->SpecA = GraphBuilder.CreateUAV(SpecA);
 			P->SpecB = GraphBuilder.CreateUAV(SpecB);
-			P->Horizontal = Horizontal;
-			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("OceanFft %d %s", Index, Horizontal ? TEXT("rows") : TEXT("columns")),
-				Fft, P, FIntVector(N, 1, 1));
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("OceanColumns %d", Index), ColumnFft, P, FIntVector(N, 1, 1));
 		}
 		{
 			FOceanAssembleCS::FParameters* P = GraphBuilder.AllocParameters<FOceanAssembleCS::FParameters>();

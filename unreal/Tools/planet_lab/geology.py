@@ -33,6 +33,46 @@ def smooth(lo, hi, x):
     return t * t * (3 - 2 * t)
 
 
+def _fjord(u, v, q, r, width):
+    """Glacial trough, from an inland cirque at -u to the open shelf at +u."""
+    # The glacier overdeepens its middle reach, widening towards the coast.
+    # Round the headwall and leave a broad floor between the steep flanks.
+    across = v - .117*np.sin(3.6*u + .72*q) - .035*np.sin(7*u + 1.4*r)
+    mouth = smooth(.28, 1.06, u + .19*q)
+    half = .165 + .091*mouth + .024*np.sin(3.3*u + 2*r) + .052*q
+    edge = np.hypot(across / half, np.minimum(0., u + .66) / .25)
+    bed = -.80 + .16*mouth + .13*smooth(.3, .9, -u) + .08*r
+    massif = (.55 + .45*r - .19*q) * (1 - smooth(.22, .97, np.abs(across)))
+    massif *= 1 - .82*mouth
+    # Lateral moraines follow the ice margin but break up at the outlet.
+    ridge = np.exp(-((edge - 1.06 - .14*r) / .17)**2)
+    ridge *= (1 - mouth) * smooth(-.36, .17, q - .34*r)
+    massif += .16*ridge
+    mineral = .64*ridge
+    # Smaller tributary glaciers leave higher beds. Their cirques close
+    # inland and the meltwater drops onto fans at the main valley wall.
+    for side, junction, reach, skew, breadth in (
+            (1., -.31, .65, .49, .127), (-1., .08, .53, .83, .097), (1., .46, .42, .63, .082)):
+        t = side*across
+        along = u - junction + t*(skew + .23*r + .24*t) - .12*q
+        branch = np.hypot(along / breadth, np.maximum(0., t - reach) / .16)
+        cut = smooth(.08, .24, t) * (1 - smooth(.1, 1.36, branch))
+        sill = .04 + .32*t + .11*r
+        massif -= cut * np.maximum(0., massif - sill)
+        fan = np.exp(-((t / half - .68) / .39)**2 - ((along - .026) / (.9*breadth))**2)
+        bed += .26*fan
+        mineral += fan
+    wall = smooth(.13, 1.3, edge)
+    form = bed + wall*(massif - bed)
+    # A submerged sill carries an asymmetric outwash bar. Preserve a
+    # deeper passage along the opposite bank as the channel reaches sea.
+    shoal = np.exp(-((u - .79 + .26*across + .18*q) / .22)**2)
+    shoal *= np.exp(-((across / half + .56) / .5)**2)
+    form += .32*shoal
+    mineral += shoal + .36*np.exp(-((edge - .73) / (.14*width))**2)
+    return form, mineral
+
+
 def _feature(dirs, feature, q, r, warp):
     axis = np.asarray(feature["direction"], dtype=float)
     axis /= np.linalg.norm(axis)
@@ -88,6 +128,16 @@ def _feature(dirs, feature, q, r, warp):
         bench = smooth(.12, .175, edge) + .4*smooth(.29, .325, edge)
         form = (.65*bench-.4) * (1-smooth(.39,.87,edge)) * (1 + .57*q)
         mineral = np.exp(-((edge-.145)/(.038*width))**2) + .56*np.exp(-(edge/(.04*width))**2)
+    elif kind == "fjord":
+        # Limit the extra work to the spherical cap. The broad ice flow
+        # follows less of the high frequency terrain warp than a rift.
+        mask = fade > 0
+        form = np.zeros_like(fade)
+        mineral = np.zeros_like(fade)
+        qa = np.broadcast_to(q, mask.shape)[mask]
+        ra = np.broadcast_to(r, mask.shape)[mask]
+        form[mask], mineral[mask] = _fjord(
+            u[mask] - .25*warp*qa, v[mask] - .24*warp*ra, qa, ra, width)
     elif kind == "mesa":
         edge = (np.abs(u)**3 + np.abs(v * 1.25)**3)**(1/3)
         form = .68 * (1 - smooth(.53, .76, edge)) + .3 * (1 - smooth(.74, 1, edge))
@@ -113,6 +163,77 @@ def _area_weights(n):
     return area / (6 * area.sum())
 
 
+@njit(parallel=True, cache=True)
+def _outcrops(dirs, height, radius, amount, seed):
+    # Fracture planes cut the exposed beds. A low-frequency fold deflects
+    # them, so the same joint orientation carries across an entire headland.
+    # Do not cut beaches, submerged shelves or the lowest valley floors.
+    n = dirs.shape[1] - 1
+    freq = min(radius / 165., n * .12)
+    for j in prange(6 * (n+1)):
+        f, row = divmod(np.int64(j), n+1)
+        for i in range(n+1):
+            h = height[f, row, i]
+            if h <= 5.:
+                continue
+            t = min(1., (h - 5.) / 62.)
+            x, y, z = dirs[f, row, i]
+            fold = noise.perlin(x*9., y*9., z*9., seed+677)
+            u, v, w = x*freq+fold, y*freq-.4*fold, z*freq+.72*fold
+            crest = noise.ridged(u, v, w, 3, seed+1427)
+            cleft = noise.perlin(2.1*u+.4*w, .62*v, w-.9*u, seed+1777)
+            joint = math.exp(-abs(cleft)*16.)
+            # At full intensity the deepest crack is shallower than the
+            # overlying bed. The adjustment cannot create new islands.
+            strength = amount * t*t*(3.-2.*t) * min(32., .65*h)
+            height[f, row, i] += strength * (.94*(crest-.58) - .41*joint)
+
+
+def _set_sea_level(height, area, sea):
+    # Use the true surface area of the cube sphere, including after erosion.
+    lo, hi = float(height.min()), float(height.max())
+    for _ in range(23):
+        mid = (lo + hi) * .5
+        if ((height < mid) * area).sum() < sea:
+            lo = mid
+        else:
+            hi = mid
+    height -= (lo + hi) * .5
+
+
+def _watersheds(height, q, r, veins, recipe, area):
+    """Bake drainage once. The runtime consumes the existing height and flow channels."""
+    import erode
+
+    t, radius = recipe["terrain"], recipe["radius_m"]
+    amount = t["erosion"]
+    # Bound Priority-Flood memory on high resolution worlds. Carry the incision
+    # back to the fine grid, preserving the original ridges between channels.
+    stride = 1
+    while (height.shape[1] - 1) // stride > 512 and (height.shape[1] - 1) % (2 * stride) == 0:
+        stride *= 2
+    sample = np.s_[:, ::stride, ::stride]
+    old = height[sample]
+    incised, drainage = erode.run(
+        old, steps=6, dt=620., radius_m=radius, sea_level=-.002 * radius,
+        hard=.65 * smooth(-.15, .32, q[sample]), phase=r[sample] * (.006 * radius),
+        spacing=radius * .0048, strata=np.full_like(old, t["terraces"]),
+        young=.5 * np.clip(veins[sample], 0, 1), quiet=True)
+    # Weight by catchment area in m², never by raw texel count.
+    cell = 4 * np.pi * radius**2 / (6 * (old.shape[1] - 1)**2 + 2)
+    source = max(4 * cell, .00065 * radius**2)
+    flow = smooth(0, 1, np.log(np.maximum(1, drainage / source)) / np.log(40.))
+    delta = incised - old
+    while stride > 1:
+        delta, flow = erode.upsample(delta), erode.upsample(flow)
+        stride //= 2
+    # Sediment settles on the submerged shelf and low banks at river mouths.
+    apron = flow * (1 - smooth(0, radius * .003, abs(height)))
+    height += amount * (delta + apron * (.00049 * radius))
+    _set_sea_level(height, area, recipe["sea_fraction"])
+    return amount * flow
+
+
 def generate(recipe, n):
     dirs = cube.directions(n).astype("f")
     t = recipe["terrain"]
@@ -132,22 +253,22 @@ def generate(recipe, n):
     sea = recipe["sea_fraction"]
     area = _area_weights(n)
     if sea:
-        # Solve for sea level by surface area, not by the number of texels.
-        lo, hi = float(h.min()), float(h.max())
-        for _ in range(23):
-            mid = (lo + hi) * .5
-            if ((h < mid) * area).sum() < sea:
-                lo = mid
-            else:
-                hi = mid
-        h -= (lo + hi) * .5
+        _set_sea_level(h, area, sea)
     relief = t["relief"]
     height = recipe["radius_m"] * .15 * np.tanh(h * (relief / .15))
+    flow = np.zeros_like(h)
+    if t.get("erosion", 0):
+        flow = _watersheds(height, q, r, veins, recipe, area)
+    if t.get("fractures", 0):
+        _outcrops(dirs, height, recipe["radius_m"], t["fractures"], recipe["seed"])
+    if t.get("erosion", 0) or t.get("fractures", 0):
+        # Keep frost, soil and the erosion-adjusted shoreline in the same frame.
+        h = np.arctanh(np.clip(height / (recipe["radius_m"] * .15), -.99999, .99999)) * (.15 / relief)
     cover = smooth(-.41, .62, h + .39 * q + .14 * r + .13 * strata)
     cap = np.abs(dirs[..., 2]) + .27 * h + .23 * q
     ice = smooth(1.18 - .78 * t["frost"], 1.38 - .78 * t["frost"], cap) * min(1, 4 * t["frost"])
     young = np.maximum(veins, strata * .38 * t["terraces"] * smooth(-.4, .24, r))
-    fields = dict(height=height, flow=np.zeros_like(h), young=young, ice=ice, cover=cover)
+    fields = dict(height=height, flow=flow, young=young, ice=ice, cover=cover)
     for k, field in fields.items():
         if not np.isfinite(field).all():
             raise ValueError(f"Non-finite field: {k}")

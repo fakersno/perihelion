@@ -8,6 +8,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/VolumeTexture.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -41,6 +42,7 @@ namespace
 	// In space the exposure is not metered at all, it is set: a meter would darken the land every
 	// time the sun's glint on the sea or the bright limb came into frame.
 	constexpr float SpaceExposureEV = 13.0f;
+	constexpr float LitHorizonEV = 11.2f;
 	// The look of the picture where no weather or render says otherwise. (Measured against stills of
 	// Death Stranding and Alan Wake 2, docs/research/look_gap_vs_aw2.md: an open sky belongs two
 	// stops and more above the ground under it, the ground a little under middle grey.)
@@ -392,8 +394,9 @@ const TMap<FName, FString>& APerihelionSkyRig::WeatherPresets()
 	return Presets;
 }
 
-void APerihelionSkyRig::ReadTuning(const FString& Spec)
+void APerihelionSkyRig::ReadTuning(const FString& Spec, TMap<FName, float>& CloudScalars)
 {
+	CloudScalars.Reset();
 	TArray<FString> Pairs;
 	Spec.ParseIntoArray(Pairs, TEXT(","));
 	for (const FString& Pair : Pairs)
@@ -401,7 +404,15 @@ void APerihelionSkyRig::ReadTuning(const FString& Spec)
 		FString Key, Value;
 		if (Pair.Split(TEXT("="), &Key, &Value))
 		{
-			Tuning.Add(Key, FCString::Atof(*Value));
+			const float Scalar = FCString::Atof(*Value);
+			if (Key.RemoveFromStart(TEXT("cloud.")))
+			{
+				CloudScalars.Add(FName(*Key), Scalar);
+			}
+			else
+			{
+				Tuning.Add(Key, Scalar);
+			}
 		}
 	}
 }
@@ -444,8 +455,8 @@ void APerihelionSkyRig::SetWeather(const FName Name)
 	}
 	Weather = Name;
 	Tuning.Reset();
-	ReadTuning(*Preset);
-	ReadTuning(CommandLineTuning);
+	ReadTuning(*Preset, PresetCloudScalars);
+	ReadTuning(CommandLineTuning, OverrideCloudScalars);
 	ApplyTuning();
 }
 
@@ -508,11 +519,9 @@ void APerihelionSkyRig::UpdateSky()
 		return;
 	}
 	FVector Eye = FVector::ZeroVector;
-	FVector ViewForward = FVector::ForwardVector;
 	if (const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
 	{
 		Eye = Frames->CachedViewToWorld().TransformPosition(Camera->GetCameraLocation());
-		ViewForward = Frames->CachedViewToWorld().TransformVectorNoScale(Camera->GetCameraRotation().Vector());
 	}
 	// The stars stay centred on the eye and turn with the inertial sky.
 	Stars->SetWorldLocation(Eye);
@@ -562,6 +571,11 @@ void APerihelionSkyRig::UpdateSky()
 	float Twilight = 0.f;
 	// And how low it stands while still up: 1 in the hour after dawn and before dusk, 0 by mid-morning.
 	float LowSun = 0.f;
+	float CloudStops = 0.f;
+	float TwilightLux = 0.f;
+	float Dusk = 0.f;
+	const bool bLocalFront = bHasAir && Body->Definition->TwilightExtinctionEV > 0.f
+		&& Weather == TEXT("fronts") && Clouds->IsVisible();
 	if (bHasAir)
 	{
 		const FVector Centre = Body->GetActorLocation();
@@ -572,6 +586,26 @@ void APerihelionSkyRig::UpdateSky()
 		const float Day = FMath::SmoothStep(-9.f, 3.f, SunHeightDeg);
 		Twilight = InAir * (1.f - FMath::SmoothStep(0.f, 11.f, FMath::Abs(SunHeightDeg + 2.f)));
 		LowSun = InAir * FMath::SmoothStep(-4.f, 2.f, SunHeightDeg) * (1.f - FMath::SmoothStep(6.f, 30.f, SunHeightDeg));
+		if (bLocalFront)
+		{
+			// A path through the lower atmosphere is much longer at sunset.
+			// Fade the correction out as the eye climbs towards the cloud base.
+			const float Near = 1.f - FMath::SmoothStep(0.01f, 0.12f, static_cast<float>(AltitudeM / Body->Definition->RadiusM));
+			const float Civil = FMath::SmoothStep(-1.f, 8.f, -SunHeightDeg);
+			const float Late = FMath::SmoothStep(3.f, 24.f, -SunHeightDeg);
+			Dusk = Near * Civil;
+			CloudStops = Near * (0.55f * Civil + 0.45f * Late) * Body->Definition->TwilightExtinctionEV;
+			// Keep a weak diffuse key on the shore and seabed once direct
+			// cloud light fades. Only the local atmosphere contributes.
+			TwilightLux = Near * FMath::Lerp(2.4f, 12.f, FMath::SmoothStep(-24.f, -6.f, SunHeightDeg));
+			if (CloudInstance)
+			{
+				const float Amber = Near * Twilight;
+				const float Blue = Near * Late;
+				CloudInstance->SetVectorParameterValue(TEXT("CloudTransmission"),
+					FLinearColor(1.f - 0.52f * Blue, 1.f - 0.48f * Amber - 0.27f * Blue, 1.f - 0.74f * Amber, CloudStops));
+			}
+		}
 		StarVisibility = 1.f - InAir * Day;
 		// The camera's fixed daylight setting takes over as soon as most of the air is below it:
 		// looking down on dark lava and sea, an automatic meter would lift them to mid grey.
@@ -601,6 +635,34 @@ void APerihelionSkyRig::UpdateSky()
 	// is told where the world's centre is and how big the world is, and thins the mist with height.
 	// (By night it is thinned to a quarter: what little light there is should fall on the land.)
 	const float MistNow = bHasAir && MistInstance ? Tuned(TEXT("fog"), MistPerKm) * (1.f - InSpace) * FMath::Lerp(1.f, 0.25f, NightNow) : 0.f;
+	// Update before measuring underwater light, so a camera cut from orbit
+	// into the night sea never feeds orbital fill into the water for one frame.
+	const float Night = UpdateNight(*Frames, Eye, ToStar, TwilightLux);
+	// Jumping several degrees past sunset can leave daylight in Lumen's
+	// radiance probes as the eye opens. Only refresh on abrupt changes at a
+	// local deck. A normal sunset, flight in space and the System skies keep
+	// their usual probe budgets. Never take over a designer's explicit setting.
+	FPostProcessSettings& Lighting = PostProcess->Settings;
+	const bool bGroundFront = bLocalFront && InSpace == 0.f;
+	if (TwilightGatherFrames > 0 && (--TwilightGatherFrames == 0 || !bGroundFront))
+	{
+		TwilightGatherFrames = 0;
+		Lighting.LumenFinalGatherLightingUpdateSpeed = PreviousGatherSpeed;
+		Lighting.bOverride_LumenFinalGatherLightingUpdateSpeed = false;
+	}
+	if (bGroundFront && Night - NightNow > 0.15f && !Lighting.bOverride_LumenFinalGatherLightingUpdateSpeed)
+	{
+		// Count rendered updates, not simulation seconds. The probe cache
+		// refreshes per frame even with an accelerated world clock.
+		TwilightGatherFrames = FMath::Clamp(FMath::RoundToInt(Tuned(TEXT("frontgatherframes"), 84.f)), 0, 96);
+		if (TwilightGatherFrames > 0)
+		{
+			PreviousGatherSpeed = Lighting.LumenFinalGatherLightingUpdateSpeed;
+			Lighting.bOverride_LumenFinalGatherLightingUpdateSpeed = true;
+			Lighting.LumenFinalGatherLightingUpdateSpeed = FMath::Clamp(Tuned(TEXT("frontgatherspeed"), 3.f), 1.f, 4.f);
+		}
+	}
+	NightNow = Night;
 	// The fog cells are on for as long as the camera is in the air at all, however thin the mist:
 	// switching them with the mist's own thickness made the lighting step as it crossed the line.
 	// Under the sea: is the eye below the water (a sphere about the world's centre, raised by the tide)?
@@ -675,11 +737,6 @@ void APerihelionSkyRig::UpdateSky()
 	{
 		Motes->SetVisibility(bMotes);
 	}
-	// The camera's fixed daylight setting is for a view with sunlit ground in it. Behind a world,
-	// in its shadow, there is none: the eye opens up as it does on the ground at night, and the
-	// night side is seen by its moon and its stars instead of being a black hole in the picture.
-	const float Night = UpdateNight(*Frames, Eye, ToStar);
-	NightNow = Night;
 	// A world seen from outside with the star behind it shows its air as a ring: every line of sight
 	// past its limb spends its whole length in the densest air, and the sum of that length arrives at
 	// the camera far above white. The ring is real - the photographs have it - but burning to a flat
@@ -697,12 +754,6 @@ void APerihelionSkyRig::UpdateSky()
 		AirThinNow = AirThin;
 		Atmosphere->SetMieScatteringScale(Haze);
 		Atmosphere->SetRayleighScatteringScale(BaseRayleigh * AirThin);
-	}
-	// Materials that change with the night (the sea's glowing surf) read it from the world's shared numbers.
-	if (bHasAir && Body->Definition && Body->Definition->TideCollection && FMath::Abs(Night - SkyStateSent) > 0.005f)
-	{
-		SkyStateSent = Night;
-		UKismetMaterialLibrary::SetVectorParameterValue(this, Body->Definition->TideCollection, TEXT("SkyState"), FLinearColor(Night, 0.f, 0.f, 0.f));
 	}
 	// At night the picture holds a lamp's pool beside ground lit a thousand times more faintly. The
 	// eye sees into both; so highlights and shadows are each drawn in toward the middle (the
@@ -731,6 +782,10 @@ void APerihelionSkyRig::UpdateSky()
 	// And the eye opens for the dark slowly (a third of a stop a second): coming down onto a world's
 	// night side, the land should come up out of black over some seconds, not snap to grey.
 	PostProcess->Settings.AutoExposureSpeedDown = FMath::Lerp(1.0f, 0.35f, Night);
+	if (bLocalFront)
+	{
+		PostProcess->Settings.AutoExposureSpeedDown = FMath::Lerp(PostProcess->Settings.AutoExposureSpeedDown, 2.5f, Dusk);
+	}
 	// Keep some captured sky light in ground shadows. From orbit, camera eclipse must not
 	// dim the captured illumination of the whole visible planet.
 	const float SkyNow = Tuned(TEXT("skylight"), SkyLightScale) * FMath::Lerp(1.f, Tuned(TEXT("nightsky"), 0.06f), Night * (1.f - InSpace));
@@ -788,27 +843,84 @@ void APerihelionSkyRig::UpdateSky()
 		CeilingEV = FMath::Lerp(Key + KeySpan, NightFloor + Tuned(TEXT("nightspan"), 1.f), Night);
 	}
 	const float Fixed = FMath::Lerp(InSpace, OrbitalNight, Night);
-	if (bAtAtmosphericBody && Night > 0.f && InSpace < 1.f)
+	if (bAtAtmosphericBody && Night > 0.f && InSpace < 1.f && !bUnder)
 	{
-		// In low flight, a sunlit column of air can fill the view while the ground is in shadow.
-		// Leave the night meter available down at walking height and when looking into the dark.
+		// A camera in shadow can still see sunlit clouds across the whole field of view.
+		// Meter the sun's clearance above the curved horizon, independent of camera yaw.
 		const FVector LocalEye = Body->GetActorTransform().InverseTransformPosition(Eye);
 		const FVector LocalUp = LocalEye.GetSafeNormal();
 		const double AltitudeM = LocalEye.Size() / 100.0 - Body->Definition->RadiusM;
-		const float LookingSunward = FMath::SmoothStep(0.55f, 0.85f, static_cast<float>(FVector::DotProduct(ViewForward, ToStar)));
-		if (LookingSunward > 0.f && AltitudeM > Body->Definition->TerrainMinM + 8.0)
+		const double GroundM = FPerihelionTerrain::HeightM(Body->Definition->Terrain, Body->Definition->RadiusM, LocalUp);
+		float OpenWater = 0.f;
+		if (Body->Definition->HasOcean())
 		{
-			const double GroundM = FPerihelionTerrain::HeightM(Body->Definition->Terrain, Body->Definition->RadiusM, LocalUp);
-			const float AboveGround = FMath::SmoothStep(8.f, 45.f, static_cast<float>(AltitudeM - GroundM));
-			const float LimbExposure = Night * AboveGround * LookingSunward;
-			FloorEV = FMath::Lerp(FloorEV, FMath::Max(FloorEV, 8.5f), LimbExposure);
-			CeilingEV = FMath::Max(CeilingEV, FloorEV);
+			// The sky and its reflection remain in view all the way to the waterline.
+			// Only release the meter on land, blending across shoals at the moving tide.
+			OpenWater = FMath::SmoothStep(0.f, 4.f, static_cast<float>(Body->SeaSurfaceM(Eye) - GroundM));
 		}
+		const float Airborne = FMath::SmoothStep(8.f, 65.f, static_cast<float>(AltitudeM - GroundM));
+		const FVector Up = (Eye - Body->GetActorLocation()).GetSafeNormal();
+		const double Dip = FMath::Acos(FMath::Clamp(Body->RadiusCm() / FMath::Max(LocalEye.Size(), 1.0), 0.0, 1.0));
+		const double SunElevation = FMath::Asin(FMath::Clamp(FVector::DotProduct(Up, ToStar), -1.0, 1.0));
+		const float Clearance = static_cast<float>(FMath::RadiansToDegrees(SunElevation + Dip));
+		const float LitSky = FMath::SmoothStep(-32.f, -10.f, Clearance);
+		// From a shore, high banks and their reflections can still see the sun
+		// long after sunset. Allow the histogram to close down if they are in
+		// frame, without imposing a bright-sky floor on a view into a dark valley.
+		// A cloud can be one horizon angle beyond the eye and another from sunset.
+		const UPerihelionBodyDefinition& World = *Body->Definition;
+		if (!World.FrontCloudParameters.IsEmpty() && World.CloudThicknessM > 0.0
+			&& Tuned(TEXT("clouds"), 0.f) > 0.5f && !Tuning.Contains(TEXT("nightspan")))
+		{
+			const double Top = World.RadiusM + World.CloudBaseM + World.CloudThicknessM;
+			const float Reach = static_cast<float>(FMath::RadiansToDegrees(FMath::Acos(
+				FMath::Clamp(World.RadiusM / FMath::Max(Top, 1.0), 0.0, 1.0))));
+			const float Visible = FMath::SmoothStep(-2.f * Reach, -Reach, Clearance);
+			CeilingEV = FMath::Lerp(CeilingEV, FMath::Max(CeilingEV, LitHorizonEV - CloudStops * 0.88f), Visible);
+		}
+		// Orbital fill rises from sub-lux to thousands of lux. Follow it in stops
+		// even in full eclipse, while preserving the ground night range at landing.
+		const float FillEV = FMath::Log2(FMath::Max(0.25f * FillLuxNow, 0.001f));
+		const float FlightEV = FMath::Max(FillEV, FMath::Lerp(NightExposureFloorEV, LitHorizonEV - CloudStops, LitSky));
+		const float FlightWeight = FMath::Max(Airborne, OpenWater) * FMath::SmoothStep(0.f, 0.08f, Night);
+		FloorEV = FMath::Lerp(FloorEV, FMath::Max(FloorEV, FlightEV), FlightWeight);
+		CeilingEV = FMath::Max(CeilingEV, FloorEV);
 	}
 	PostProcess->Settings.AutoExposureMinBrightness = FMath::Lerp(FloorEV, SpaceEV, Fixed);
 	PostProcess->Settings.AutoExposureMaxBrightness = FMath::Lerp(CeilingEV, SpaceEV, Fixed);
+	// On a small world the upper atmosphere still catches direct sun at local
+	// midnight. Opening the camera by twelve stops magnifies individual steps
+	// of the atmosphere's planet shadow into luminous stripes. Compensate the
+	// solar scattering only, leaving stars, lamps and moonlit ground alone.
+	const float NightAir = bAtAtmosphericBody ? Night * (1.f - InSpace) : 0.f;
+	if (bHasAir)
+	{
+		const float OpenStops = FMath::Max(0.f, LitHorizonEV - PostProcess->Settings.AutoExposureMinBrightness);
+		// Changing this property recreates the atmosphere render state.
+		const float AirLight = FMath::Exp2(-FMath::RoundToFloat(NightAir * OpenStops * 32.f) / 32.f);
+		Atmosphere->SetSkyAndAerialPerspectiveLuminanceFactor(FLinearColor(AirLight, AirLight, AirLight));
+	}
+	if (bHasAir && Body->Definition->TideCollection)
+	{
+		// SkyState.yzw points towards the sun in the sea's local frame. Limit the
+		// diffuse dusk term as the eye opens so it cannot light a moonless beach.
+		const float SkyScale = FMath::Exp2(FMath::Min(0.f, PostProcess->Settings.AutoExposureMinBrightness - 10.f));
+		const FVector Light = Body->GetActorQuat().UnrotateVector(ToStar) * SkyScale;
+		const FLinearColor State(Night, Light.X, Light.Y, Light.Z);
+		if (!SkyStateSent.Equals(State, 0.001f * SkyScale))
+		{
+			SkyStateSent = State;
+			UKismetMaterialLibrary::SetVectorParameterValue(this, Body->Definition->TideCollection, TEXT("SkyState"), State);
+		}
+	}
 	if (StarInstance)
 	{
+		// The dome rotates with the inertial sky. Keep the airglow at the
+		// observer's horizon even when the body rotates or the frame changes.
+		const FVector NightUp = NightAir > 0.f
+			? Stars->GetComponentQuat().UnrotateVector((Eye - Body->GetActorLocation()).GetSafeNormal()) * NightAir
+			: FVector::ZeroVector;
+		StarInstance->SetVectorParameterValue(TEXT("NightUp"), FLinearColor(NightUp.X, NightUp.Y, NightUp.Z));
 		StarInstance->SetScalarParameterValue(TEXT("Visibility"), StarVisibility);
 		// Under a daylit sky the dome is not drawn at all: left in, every star and the galaxy's clouds are
 		// worked out for each pixel of sky only to be multiplied by nothing.
@@ -837,7 +949,7 @@ void APerihelionSkyRig::UpdateSky()
 		// how the planet is in the current frame.
 		const FVector C = Body->GetActorLocation();
 		CloudInstance->SetVectorParameterValue(TEXT("PlanetCentre"), FLinearColor(C.X, C.Y, C.Z, 0.f));
-		const FQuat Q = Body->GetActorQuat().Inverse();
+		const FQuat Q = FrontToTexture * Body->GetActorQuat().Inverse();
 		CloudInstance->SetVectorParameterValue(TEXT("PlanetRotation"), FLinearColor(Q.X, Q.Y, Q.Z, Q.W));
 		// Wind: the billows cross one repeat of their texture (a few kilometres) in about a
 		// quarter of an hour. Wrapped here, in double precision, so the shader gets a small number.
@@ -845,11 +957,12 @@ void APerihelionSkyRig::UpdateSky()
 		// On the night side a cloud is lit by the night's light, not the sun's (see CLOUD_LIT_CODE): their ratio.
 		// (At dusk the clouds the sun has left are still lit by the bright sky, some hundreds of lux: grey-blue,
 		// not dark shapes against it.)
-		CloudInstance->SetScalarParameterValue(TEXT("Unlit"), FMath::Max((ShineLuxNow + FillLuxNow + 0.02f + 1200.f * Twilight) / SunLux, 1.e-6f) * Tuned(TEXT("cloudnight"), 1.f));
+		const float DiffuseSkyLux = 1200.f * Twilight * FMath::Exp2(-CloudStops);
+		CloudInstance->SetScalarParameterValue(TEXT("Unlit"), FMath::Max((ShineLuxNow + FillLuxNow + 0.02f + DiffuseSkyLux) / SunLux, 1.e-6f) * Tuned(TEXT("cloudnight"), 1.f));
 	}
 }
 
-float APerihelionSkyRig::UpdateNight(const UPerihelionFrameSubsystem& Frames, const FVector& Eye, const FVector& ToStar)
+float APerihelionSkyRig::UpdateNight(const UPerihelionFrameSubsystem& Frames, const FVector& Eye, const FVector& ToStar, const float TwilightLux)
 {
 	// The world the eye is at: the nearest that is not the star.
 	const APerihelionBody* Home = nullptr;
@@ -966,7 +1079,7 @@ float APerihelionSkyRig::UpdateNight(const UPerihelionFrameSubsystem& Frames, co
 	const float GroundBlend = Home ? 1.f - FMath::SmoothStep(0.01f, 0.12f,
 		static_cast<float>(HomeHeight / Home->RadiusCm())) : 0.f;
 	const float FillLux = FMath::Lerp(Tuned(TEXT("orbitalfill"), 6000.f),
-		Tuned(TEXT("nightfill"), NightFillLux) * Night, GroundBlend);
+		(Tuned(TEXT("nightfill"), NightFillLux) + (Home == AtmosphereBody.Get() ? TwilightLux : 0.f)) * Night, GroundBlend);
 	FillLuxNow = FillLux;
 	const bool bFill = FillLux > 0.0005f;
 	if (bFill)
@@ -991,7 +1104,7 @@ float APerihelionSkyRig::UpdateNight(const UPerihelionFrameSubsystem& Frames, co
 void APerihelionSkyRig::FitAtmosphere(const APerihelionBody* Body)
 {
 	// SkyState is cached per active collection. A new world may have the same night factor.
-	SkyStateSent = -1.f;
+	SkyStateSent.R = -1.f;
 	AtmosphereBody = Body;
 	const UPerihelionBodyDefinition& D = *Body->Definition;
 	UE_LOG(LogTemp, Warning, TEXT("Sky: fit atmosphere to %s"), *D.BodyId.ToString());
@@ -1033,15 +1146,29 @@ void APerihelionSkyRig::FitAtmosphere(const APerihelionBody* Body)
 	{
 		CloudInstance = UMaterialInstanceDynamic::Create(D.CloudMaterial, this);
 		CloudInstance->SetScalarParameterValue(TEXT("PlanetRadiusCm"), static_cast<float>(D.RadiusM * 100.0));
-		for (const TPair<FString, float>& Entry : Tuning)
+		// Resolve only when fitting a world. Never feed its values back into the next world's weather.
+		const auto ApplyScalars = [this](const TMap<FName, float>& Parameters)
 		{
-			FString Parameter;
-			if (Entry.Key.Split(TEXT("cloud."), nullptr, &Parameter))
+			for (const TPair<FName, float>& Entry : Parameters)
 			{
-				CloudInstance->SetScalarParameterValue(FName(*Parameter), Entry.Value);
+				CloudInstance->SetScalarParameterValue(Entry.Key, Entry.Value);
 			}
-		}
+		};
+		ApplyScalars(PresetCloudScalars);
 		const bool bOwnDeck = D.CloudCoverage > 0.f;
+		FrontToTexture = FQuat::Identity;
+		if (bOwnDeck && Weather == TEXT("fronts"))
+		{
+			ApplyScalars(D.FrontCloudParameters);
+			if (D.FrontWeather)
+			{
+				CloudInstance->SetTextureParameterValue(TEXT("FrontWeather"), D.FrontWeather);
+			}
+			// Rotate both the conservative and the full lookup with the same inverse transform.
+			const double Longitude = Tuned(TEXT("frontlongitude"), D.FrontLongitudeDeg);
+			FrontToTexture = FQuat(FVector::UpVector, -FMath::DegreesToRadians(Longitude));
+		}
+		ApplyScalars(OverrideCloudScalars);
 		if (bOwnDeck)
 		{
 			CloudInstance->SetScalarParameterValue(TEXT("Coverage"), D.CloudCoverage);

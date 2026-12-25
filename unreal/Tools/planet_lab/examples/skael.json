@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "id": "skael",
+  "name": "霜脊湾",
+  "brief": "冰盖退去后露出蓝黑片麻岩和浅色冰碛层。水道沿山体分出幽深的侧峡，向外过渡为安静的深靛色海面。沿中段的碎石滩可步行至清透的融水浅湾。",
+  "seed": 47313,
+  "radius_m": 7450,
+  "sea_fraction": 0.49,
+  "terrain": {
+    "frequency": 2.25,
+    "relief": 0.079,
+    "ridges": 0.83,
+    "terraces": 0.46,
+    "warp": 0.58,
+    "frost": 0.75,
+    "erosion": 0.72,
+    "fractures": 0.91
+  },
+  "landmarks": [
+    {
+      "kind": "fjord",
+      "direction": [
+        1,
+        -0.21,
+        0.36
+      ],
+      "radius_deg": 24,
+      "strength": 1.16,
+      "rotation_deg": -21,
+      "accent_width": 0.86
+    },
+    {
+      "kind": "rift",
+      "direction": [
+        0.67,
+        0.57,
+        0.72
+      ],
+      "radius_deg": 31,
+      "strength": 0.91,
+      "rotation_deg": -75,
+      "accent_width": 0.46
+    },
+    {
+      "kind": "escarpment",
+      "direction": [
+        0.33,
+        -0.95,
+        0.16
+      ],
+      "radius_deg": 37,
+      "strength": 1.2,
+      "rotation_deg": 74
+    },
+    {
+      "kind": "escarpment",
+      "direction": [
+        -0.88,
+        0.47,
+        -0.23
+      ],
+      "radius_deg": 38,
+      "strength": 0.92,
+      "rotation_deg": 35
+    }
+  ],
+  "palette": {
+    "low": "#41484a",
+    "high": "#898579",
+    "accent": "#b6b6a6",
+    "ice": "#dde6ea",
+    "sea": "#0b3040",
+    "sky": "#91b2d7"
+  },
+  "glow": 0,
+  "air": 0.69,
+  "clouds": 0.51,
+  "front_clouds": {
+    "extinction_per_m": 0.018,
+    "billow_m": 790,
+    "wisp_m": 96,
+    "softness": 0.28,
+    "fill": 1.13,
+    "wander": 0.22,
+    "erosion": 0.76,
+    "orbital_fraction": 0.12,
+    "limb_fade": 1.0,
+    "limb_clearance_r": 0.055,
+    "weather_seed": 47313,
+    "longitude_deg": 102,
+    "twilight_ev": 13.5
+  },
+  "ecology": {
+    "biome": "highland",
+    "direction": [
+      1,
+      -0.21,
+      0.36
+    ],
+    "turbidity": 0.16,
+    "bedrock": "#40474e",
+    "moss": "#5c603f",
+    "reed": "#6c7048",
+    "shelf": "#50604a",
+    "substrate": "gravel",
+    "waterline": "single_layer_water",
+    "shore_exposure": 0.58,
+    "swash": {
+      "fade_m": 0.17,
+      "plankton": 0,
+      "breakup": 0.38
+    },
+    "caustics": {
+      "tile_m": 5.2,
+      "contrast": 0.74,
+      "surface_chop": 0.68
+    },
+    "seagrass_gaps": 0.72
+  },
+  "vista": {
+    "range_m": 1540,
+    "elevation_m": 315,
+    "aim_m": 75,
+    "bearing_deg": -69,
+    "fov": 66
+  }
+}

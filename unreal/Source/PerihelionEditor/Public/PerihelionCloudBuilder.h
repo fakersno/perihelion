@@ -27,6 +27,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Perihelion")
 	static bool BuildCloudTextures(const FString& Folder, int32 Seed);
 
+	/** Build just the direction field. Cyclonic fronts are local to the destination world. */
+	UFUNCTION(BlueprintCallable, Category = "Perihelion")
+	static bool BuildWeatherTexture(const FString& Folder, int32 Seed, bool bCyclones = true);
+
 	/**
 	 * Makes a volume texture of moving water from a raw file written by Tools/terrain/water.py: Frames
 	 * slices of Size x Size texels, four bytes each (blue, green, red, alpha). The third coordinate is

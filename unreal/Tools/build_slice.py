@@ -457,8 +457,13 @@ float gas = smoothstep(0.60, 0.80, Sky.Fbm(d * 5.0 + float3(40.0, 13.0, 27.0))) 
 gal += lerp(float3(0.80, 0.22, 0.34), float3(0.20, 0.62, 0.66), Sky.Value(d * 3.0 + 5.0)) * gas * 0.07 * (1.0 - dust);
 // The point stars crowd toward the band.
 pts *= 1.0 + band * 1.6 * (1.0 - 0.6 * dust);
-// And the night sky is never quite black: airglow, faint blue-grey everywhere.
-return (pts * 3.0 + gal * 0.25 + float3(0.006, 0.008, 0.013)) * Brightness;
+// The optical path through a thin emitting layer lengthens towards the
+// horizon. NightUp is zero in space and points along the local vertical.
+float night = length(NightUp.rgb);
+float mu = saturate(dot(d, NightUp.rgb) / max(night, 1e-5));
+float path = rsqrt(1.0 + 14.0 * mu * mu);
+float3 airglow = night * float3(0.020, 0.038, 0.063) * path;
+return (pts * 3.0 + gal * 0.25 + float3(0.006, 0.008, 0.013) + airglow) * Brightness;
 """
 
 
@@ -494,7 +499,7 @@ def make_stars_material():
     brightness.set_editor_property("default_value", 1.0)
     custom = EDIT.create_material_expression(material, unreal.MaterialExpressionCustom, -250, 0)
     inputs = []
-    for name in ("Dir", "Brightness"):
+    for name in ("Dir", "Brightness", "NightUp"):
         entry = unreal.CustomInput()
         entry.set_editor_property("input_name", name)
         inputs.append(entry)
@@ -503,6 +508,10 @@ def make_stars_material():
     custom.set_editor_property("code", STARS_CODE)
     connect(local, "", custom, "Dir")
     connect(brightness, "", custom, "Brightness")
+    night_up = EDIT.create_material_expression(material, unreal.MaterialExpressionVectorParameter, -500, 340)
+    night_up.set_editor_property("parameter_name", "NightUp")
+    night_up.set_editor_property("default_value", unreal.LinearColor(0, 0, 0, 1))
+    connect(night_up, "", custom, "NightUp")
     # The stars keep a fixed brightness on screen whatever the exposure, so they stay visible in
     # space beside a sunlit planet or the sun (a real camera would lose them; this is a game about
     # space). The sky rig fades them under a lit sky through the Visibility parameter.
@@ -1256,7 +1265,7 @@ def world_parameters(suffix=""):
     """Numbers that every material of a world can read while the game runs (a material parameter collection).
 
     MoonTide: the way to the tide-raising moon in the planet's own space and, in w, the tide's amplitude in
-    metres. SkyState: x is how far into night the eye is (0 day .. 1 night), set by the sky rig. The collection
+    metres. SkyState.x is the eye's night adaptation, yzw the local direction and strength of dusk light. The collection
     is made once and then kept, entries only ever added: materials find an entry by an id it is given when
     made, and a new collection would leave every material built before it reading nothing.
     """
@@ -1912,6 +1921,24 @@ Base = (water * painted * (1.0 - foam) + float3(0.62, 0.66, 0.66) * foam + Bed.r
 float plankton = smoothstep(0.6, 1.0, SkyState.x) * (1.0 - painted);
 float stirred = foam * (0.55 + 0.45 * sin(Time * 2.3 + lace * 25.0));
 Glow = float3(0.010, 0.10, 0.32) * stirred * plankton * BioGlow;
+// Sky light persists after direct scattering stops. It comes from the sky
+// dome and must not inherit the sun's binary seabed shadow. Fade it on both
+// sides of the limb and keep foam, dry sand and the painted globe unchanged.
+float skyScale = length(SkyState.yzw);
+float sunSin = dot(up, SkyState.yzw) / max(skyScale, 1e-6);
+float dusk = smoothstep(-0.52, 0.02, sunSin) * (1.0 - smoothstep(0.0, 0.22, sunSin));
+// Wave facets facing the bright part of the sky return more light.
+float skyFacing = saturate(0.5 - 2.0 * dot(slope3, SkyState.yzw) / max(skyScale, 1e-6));
+float skyRadiance = lerp(4500.0, 9500.0, skyFacing);
+Glow += min(water, float3(0.012, 0.042, 0.048)) * (skyRadiance * skyScale * dusk * (1.0 - Cover));
+// Direct scattering is zero at night. Return the faint diffuse sky on
+// wave facets too, including those outside the screen-space reflection.
+// The rig closes the iris as orbital fill comes up. Keep the same response
+// through low flight, then hand off to the distant painted ocean.
+float darkSea = smoothstep(0.7, 1.0, SkyState.x) * (1.0 - smoothstep(-0.50, -0.25, sunSin));
+darkSea *= min(512.0, skyScale * 2048.0) * (1.0 - smoothstep(0.25, 1.0, skyScale));
+float ripple = saturate(0.42 + 2.5 * dot(slope3, SkyState.yzw) / max(skyScale, 1e-6));
+Glow += float3(0.009, 0.019, 0.032) * (0.42 + ripple) * darkSea * (1.0 - Cover);
 Rough = lerp(lerp(Rough, 0.6, foam), 0.07, thin * (1.0 - foam));
 return normalize(up - slope3);
 """
@@ -1927,13 +1954,11 @@ return 0.255 * lerp(1.0, sunlit, distant);
 
 
 OCEAN_SCATTER_CODE = r"""
-// Single Layer Water gates direct in-scattering with a shadow map. At a planet's
-// horizon the last lit texel still scatters at full strength. Fade the incident
-// light before that edge using the smooth radial normal, independent of waves.
-float elevation = dot(normalize(P), normalize(SunLocal));
-float grazing = smoothstep(0.0, 0.22, elevation);
-float distant = smoothstep(500.0, 1500.0, Dist * 0.01);
-return ScatterRGB.rgb * lerp(1.0, grazing, distant);
+// The shadow caster under the sea is the seabed. A grazing ray can miss it
+// well past sunset, then hit it abruptly. Gate scattering at the sea surface
+// itself on both grids, including the water directly under the camera.
+float elevation = dot(normalize(P), SunLocal / max(length(SunLocal), 1e-6));
+return ScatterRGB.rgb * smoothstep(0.0, 0.22, elevation);
 """
 
 
@@ -1966,8 +1991,44 @@ def connect_ocean_lighting(material, local_pos, distance, scatter, body):
     connect(scattering, "", body, "ScatteringCoefficients")
 
 
+def swash_water(code, fade_m, breakup=0.):
+    """Let the wet ground show through where the filtered depth cube runs aground."""
+    # A texel can span several metres and read zero while a wave still covers
+    # a sloping beach. The opaque bed proxy then cuts a dark polygon out of
+    # the lit sand. Fade both proxy and sky return, without a second lookup.
+    start = "Cover = 1.0 - (1.0 - painted)"
+    end = "Rough = lerp(lerp(Rough, 0.6, foam)"
+    if code.count(start) != 1 or code.count(end) != 1:
+        raise ValueError("Unexpected ocean surface code")
+    if breakup:
+        # Reuse the existing wave phase and foam samples. Vary the incoming
+        # coverage before erosion so small crests survive in the gaps.
+        erosion = "float eaten = smoothstep("
+        if code.count(erosion) != 1:
+            raise ValueError("Unexpected ocean foam code")
+        code = code.replace(erosion, f"""float runup = lace + .12 * (swash - .5) + .15 * (fizz - .5);
+    float aerated = smoothstep(.38, .56, runup);
+    foam *= 1. - {breakup:.8f} * .70 * (1. - aerated) * (1. - smoothstep(18., 70., dM));
+    """ + erosion)
+    return code.replace(start, f"""
+float swashNear = (1. - smoothstep(70., 300., dM)) * (1. - smoothstep(.35, maxSwash, depth));
+float swashEdge = lerp(1., smoothstep(0., {fade_m:.8f}, depth), swashNear);
+thin *= swashEdge;
+foam *= saturate(swashEdge * 4.);
+""" + start).replace(end, """
+// Cover removes the open-sea sky term even on a thin film. The wet bed
+// still returns diffuse skylight and the broken foam scatters more of it.
+// Use the complementary weights from Base, independent of bioluminescence.
+float swashLight = darkSea + skyScale * skyRadiance * dusk * smoothstep(.5, 1., SkyState.x);
+float3 swashSky = float3(.013, .019, .025) * thin * (1. - foam)
+                + float3(.048, .061, .073) * foam;
+Glow += swashSky * (swashNear * swashLight * (1. - painted));
+Glow *= swashEdge;
+""" + end)
+
+
 def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0, *,
-                        folder=None, waves=None, collection=None):
+                        folder=None, waves=None, collection=None, swash_fade_m=None, swash_breakup=0.):
     """depth_map: the world's baked sea-depth cube texture (PerihelionPlanetBuilder.build_depth_map).
 
     variant: "sea", the whole sphere (M_Ocean: the sea as it was before the near sea, and as it still is with
@@ -1985,6 +2046,8 @@ def make_ocean_material(depth_map, variant="sea", suffix="", radius_m=5000.0, *,
     code = near_ocean_code(sea) if variant == "near" else ocean_code()
     if suffix == "_Alabaster":
         code = alabaster_water(code)
+    if swash_fade_m is not None:
+        code = swash_water(code, swash_fade_m, swash_breakup)
     if variant == "sea":
         stamp = stamp_of("ocean-v23", code, OCEAN_SPECULAR_CODE, OCEAN_SCATTER_CODE, depth_map.get_path_name(), waves, SEA_CASCADES, SEA_GAINS)
     else:
@@ -2730,22 +2793,33 @@ float3 d = WP - Centre.xyz;
 float3 qv = Rot.xyz;
 float3 tq = 2.0 * cross(qv, d);
 float3 pm = (d + Rot.w * tq + cross(qv, tq)) * 0.01;
-float3 dir = normalize(pm);
-// Where the weather is: looked up by direction from the planet's centre, so it turns with the planet.
-float weather = Texture3DSampleLevel(Weather, View.MaterialTextureBilinearClampedSampler, dir * 0.46 + 0.5, 0).r;
-float fronts = smoothstep(1.0 - Coverage - Soft, 1.0 - Coverage + Soft, weather);
+float camM = length(WP - Cam) * 0.01;
+float far = smoothstep(FarStart, FarEnd, camM);
+float veilWeight = far * FarVeil;
+// UE passes the conservative test's spare channels to the full evaluation
+// of this exact sample, including secondary rays. Negative y means that the
+// weather lookup could be deferred (even weather=0 saturates the veil).
+float3 bank = MaterialExpressionVolumeSampleConservativeDensity(Parameters).xyz;
+float weather = bank.y;
+float fronts = bank.z;
+[branch] if (weather < 0.0 && (veilWeight != 1.0 || Debug > 0.5))
+{
+    weather = Texture3DSampleLevel(Weather, View.MaterialTextureBilinearClampedSampler, normalize(pm) * 0.46 + 0.5, 0).r;
+    fronts = smoothstep(1.0 - Coverage - Soft, 1.0 - Coverage + Soft, weather);
+}
 // A repeating texture laid straight over a planet a few repeats across shows as a lattice. The
 // lookup is turned off the planet's axes and nudged by the same texture read very large, so no two
 // repeats look alike. Wander is that nudge in repeats: keep it well under one, or the lookup folds
 // over itself and the clouds are cut into ribbons.
 float3 turned = float3(dot(pm, float3(0.81, 0.47, -0.35)), dot(pm, float3(-0.41, 0.87, 0.26)), dot(pm, float3(0.43, -0.07, 0.90)));
 float pa = Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, turned / (Billow * 6.7) + 0.31, 0).r;
+float top = lerp(TopLow, 1.0, pa);
+[branch] if (NormAlt >= top && top > 0.0 && Erode >= 0.0) return 0.0;
 float pb = Texture3DSampleLevel(Shape, View.MaterialTextureBilinearWrapedSampler, turned.zxy / (Billow * 5.3) + 0.67, 0).r;
 float3 push = float3(pa, pb, 1.0 - 0.5 * (pa + pb)) * Wander;
 // Flat bases, rounded tops, and the tops at different heights from one cloud bank to the next
 // (between TopLow of the layer and all of it): a deck that all stops at the same height wraps the
 // planet's edge as one smooth roll.
-float top = lerp(TopLow, 1.0, pa);
 // (The base is level but not ruled: it sits a little higher under one bank than the next and comes
 // in over a fifth of the layer. A base that begins at one height everywhere, all at once, is the
 // underside of a slab.)
@@ -2770,8 +2844,6 @@ float3 drift = float3(Drift, 0.0, 0.0);
 // edges. Far away (from FarStart to FarEnd metres) none of that can be made out, and drawing it
 // anyway turns a planet's cloud cover into popcorn: what is seen from orbit is the weather itself,
 // soft-edged sheets and bands with broad mottling, thin enough at their edges to see through.
-float camM = length(WP - Cam) * 0.01;
-float far = smoothstep(FarStart, FarEnd, camM);
 // And close to (inside NearEnd metres) a cloud is not a thing with a surface at all: it is mist,
 // thinner the nearer it is, and frayed at a finer grain than its billows. Drawn at full thickness
 // right up to the eye, the textures it is made from show their own cells and the cloud arrives as
@@ -2781,7 +2853,6 @@ float far = smoothstep(FarStart, FarEnd, camM);
 float near = (1.0 - smoothstep(NearStart, NearEnd, camM)) * (ShDist > 0.5 ? 0.0 : 1.0);
 // The weight endpoints cover whole stretches of a ray. Keep both paths in the transition,
 // including the billows at long range when a weather override sets FarVeil below one.
-float veilWeight = far * FarVeil;
 float dns = 0.0;
 [branch] if (veilWeight != 1.0)
 {
@@ -2815,21 +2886,32 @@ return dns * Density * lerp(1.0, FarThin, far) * lerp(1.0, NearThin, near * near
 # Where there can be cloud at all, from the weather map alone: one texture read. The engine asks
 # this first for every step of a ray and skips the full material wherever it is zero.
 CLOUD_COVER_CODE = r"""
+// UE 5.8 checks the mask before the layer bounds. At the upper sphere
+// let its view shader reach the bounds check: it skips the primary sample
+// and terminates an outgoing shadow ray. A ray below the base can re-enter.
+#if SHADER_RENDERVIEW_CS || SHADER_RENDERVIEW_PS
+[branch] if (NormAlt >= 1.0) return float3(1.0, 0.0, 0.0);
+#endif
+[branch] if (NormAlt <= 0.0 || NormAlt >= 1.0) return float3(0.0, 0.0, 0.0);
+float profile = smoothstep(0.0, 0.10, NormAlt) * (1.0 - smoothstep(0.40, 1.0, NormAlt));
+// The UNORM weather field cannot fall below zero. When that lower bound
+// already fills the veil, only the close billows need the actual weather.
+if (Soft > 0.0 && smoothstep(1.0 - Coverage - Soft, 1.0 - Coverage + Soft, 0.0) >= 0.62)
+    return float3(profile, -1.0, 1.0);
 float3 d = WP - Centre.xyz;
 float3 qv = Rot.xyz;
 float3 tq = 2.0 * cross(qv, d);
-float3 dir = normalize(d + Rot.w * tq + cross(qv, tq));
+float3 dir = normalize((d + Rot.w * tq + cross(qv, tq)) * 0.01);
 float weather = Texture3DSampleLevel(Weather, View.MaterialTextureBilinearClampedSampler, dir * 0.46 + 0.5, 0).r;
 float fronts = smoothstep(1.0 - Coverage - Soft, 1.0 - Coverage + Soft, weather);
-float profile = smoothstep(0.0, 0.10, NormAlt) * (1.0 - smoothstep(0.40, 1.0, NormAlt));
-return float3(fronts * profile, 0.0, 0.0);
+return float3(fronts * profile, weather, fronts);
 """
 
 # How much of the sun reaches a bit of cloud past the planet itself. The engine does not ask: it lights
 # cloud on the night side as it does at noon (tried on 14 October 2026 in all three of its modes: at
 # local midnight, the sun 70 degrees under, the clouds stood white in a black sky). So the cloud's own
 # brightness is taken down wherever the straight line to the sun passes through the world.
-CLOUD_LIT_CODE = r"""
+CLOUD_SHADOW_CODE = r"""
 float3 d = WP - Centre.xyz;
 float3 L = normalize(Sun);
 float along = dot(d, L);
@@ -2849,7 +2931,17 @@ float clear = sqrt(max(dot(d, d) - along * along, 0.0)) - RadiusCm;
 float altitude = sqrt(dot(d, d)) - RadiusCm;
 float penumbra = min(15000.0, altitude);
 float lit = along >= 0.0 ? 1.0 : smoothstep(-penumbra, penumbra, clear);
-return exp2(lerp(log2(max(Unlit, 1e-7)), 0.0, lit));
+"""
+CLOUD_LIT_CODE = CLOUD_SHADOW_CODE + r"""return exp2(lerp(log2(max(Unlit, 1e-7)), 0.0, lit));
+"""
+
+# The local deck can still see daylight over a dark beach. Attenuate only
+# its direct light, keeping the ambient endpoint and the density unchanged.
+FRONT_LIT_CODE = CLOUD_SHADOW_CODE + r"""
+float shade = log2(max(Unlit, 1e-7));
+float beam = max(shade, -Transmission.a);
+float strength = exp2(lerp(shade, beam, lit));
+return strength * lerp(float3(1., 1., 1.), Transmission.rgb, lit);
 """
 
 CLOUD_TEXTURES = f"{ROOT}/Textures/Clouds"
@@ -2876,47 +2968,118 @@ def cloud_textures():
     return textures
 
 
-def cloud_stamp(density):
-    return stamp_of("clouds-v27", density, CLOUD_COVER_CODE, CLOUD_LIT_CODE, 2e-5)
+def cloud_stamp(density, cover=CLOUD_COVER_CODE):
+    return stamp_of("clouds-v27", density, cover, CLOUD_LIT_CODE, 2e-5)
 
 
 def upgrade_cloud_material():
-    """Patch only the density code of an existing generated M_Clouds, preserving its graph and references."""
+    """Migrate both sides of the conservative-density payload in one asset save."""
     path = f"{ROOT}/Materials/M_Clouds"
     material = ASSETS.load_asset(path)
     if not material:
         raise RuntimeError(f"Missing {path}")
     stamp = ASSETS.get_metadata_tag(material, "PerihelionStamp")
-    # Identify the generated density node by reproducing the original asset fingerprint.
-    for i in range(3):
-        node = unreal.find_object(material, f"MaterialExpressionCustom_{i}")
-        if not node or cloud_stamp(node.get_editor_property("code")) != stamp:
-            continue
-        if stamp != cloud_stamp(CLOUD_CODE):
-            material.modify()
-            node.set_editor_property("code", CLOUD_CODE)
-            EDIT.recompile_material(material)
-            ASSETS.set_metadata_tag(material, "PerihelionStamp", cloud_stamp(CLOUD_CODE))
-            if not ASSETS.save_loaded_asset(material, False):
-                raise RuntimeError(f"Could not save {path}")
-            log("Updated M_Clouds density")
-        return material
-    raise RuntimeError("M_Clouds: unexpected graph or local density edits, leaving the asset unchanged")
+    nodes = [unreal.find_object(material, f"MaterialExpressionCustom_{i}") for i in range(3)]
+    code = [n.get_editor_property("code") if n else None for n in nodes]
+    # Match the saved pair, regardless of node numbering. Never overwrite a
+    # hand-edited expression or update just one half of the payload.
+    if None not in code and code.count(CLOUD_LIT_CODE) == 1:
+        i, j = (i for i, text in enumerate(code) if text != CLOUD_LIT_CODE)
+        for a, b in ((i, j), (j, i)):
+            if cloud_stamp(code[a], code[b]) != stamp:
+                continue
+            if stamp != cloud_stamp(CLOUD_CODE):
+                material.modify()
+                nodes[a].set_editor_property("code", CLOUD_CODE)
+                nodes[b].set_editor_property("code", CLOUD_COVER_CODE)
+                EDIT.recompile_material(material)
+                ASSETS.set_metadata_tag(material, "PerihelionStamp", cloud_stamp(CLOUD_CODE))
+                if not ASSETS.save_loaded_asset(material, False):
+                    raise RuntimeError(f"Could not save {path}")
+                log("Updated M_Clouds coverage and density")
+            return material
+    raise RuntimeError("M_Clouds: unexpected graph or local edits, leaving the asset unchanged")
 
 
-def make_cloud_material():
-    weather_texture, shape_texture, detail_texture = cloud_textures()
-    path = f"{ROOT}/Materials/M_Clouds"
-    stamp = cloud_stamp(CLOUD_CODE)
+def orbital_cloud_density(*, from_cloud_top=False):
+    """Taper the opt-in Lab deck on distant sightlines beyond the solid globe."""
+    start = "float3 qv = Rot.xyz;"
+    end = "return dns * Density"
+    if CLOUD_CODE.count(start) != 1 or CLOUD_CODE.count(end) != 1:
+        raise ValueError("Unexpected cloud density code")
+    # Small worlds put clouds well above the highest mountain. A tangent
+    # ray through this thin shell can integrate kilometres of cloud over
+    # empty sky. Use the ray's closest approach, constant along a sightline.
+    fade = r"""
+float limb = 1.;
+#if SHADER_RENDERVIEW_CS || SHADER_RENDERVIEW_PS
+float3 eye = Cam - Centre.xyz;
+float radius2 = max(1., RadiusCm * RadiusCm);
+"""
+    # Keep the first orbital variant byte-identical for existing Lab packages.
+    if from_cloud_top:
+        fade += r"""float eye2 = dot(eye, eye) / radius2;
+float clearR = LimbTopR + LimbClearanceR;
+float orbit = smoothstep(LimbTopR * LimbTopR, clearR * clearR, eye2);
+"""
+    else:
+        fade += "float orbit = smoothstep(1.25*1.25, 2.*2., dot(eye, eye) / radius2);\n"
+    fade += """// The primary sample has no shadow distance. Leave lighting rays, ground
+// views, and the full weather pattern across the face of the globe alone.
+[branch] if (ShDist == 0. && orbit > 0. && LimbFade > 0.)
+{
+    float3 ray = WP - Cam;
+    float3 area = cross(d, ray);
+    float impact2 = dot(area, area) / max(1., dot(ray, ray) * radius2);
+"""
+    if from_cloud_top:
+        fade += r"""    // Just above the deck, keep every ray that intersects the sea sphere.
+    // Broaden the angular taper gradually on the way to distant orbit.
+    float distant = smoothstep(1.25*1.25, 2.*2., eye2);
+    float2 bounds = lerp(float2(1., 1.16), float2(.76, 1.07), distant);
+    limb -= LimbFade * orbit * smoothstep(bounds.x, bounds.y, impact2);
+"""
+    else:
+        fade += "    limb -= LimbFade * orbit * smoothstep(.76, 1.07, impact2);\n"
+    fade += """    [branch] if (limb <= 0.) return 0.;
+}
+#endif
+"""
+    return CLOUD_CODE.replace(start, fade + start).replace(end, "return limb * dns * Density")
+
+
+def make_cloud_material(*, lab_front=False, limb_fade=False, from_cloud_top=False):
+    if limb_fade and not lab_front:
+        raise ValueError("Orbital cloud taper requires a Lab front")
+    if from_cloud_top and not limb_fade:
+        raise ValueError("Cloud-top transition requires orbital cloud taper")
+    density = orbital_cloud_density(from_cloud_top=from_cloud_top) if limb_fade else CLOUD_CODE
+    stamp = cloud_stamp(density)
+    if lab_front:
+        # Share the shader and noise volumes across Lab worlds, but never write
+        # to the System material or its textures from an isolated Lab build.
+        stamp = stamp_of("lab-front-v2", stamp, FRONT_LIT_CODE)
+        folder, name = f"{ROOT}/Lab/Shared", "M_CloudFront_" + stamp[:12]
+        weather_texture, shape_texture, detail_texture = (
+            ASSETS.load_asset(f"{CLOUD_TEXTURES}/{t}")
+            for t in ("T_CloudWeather", "T_CloudShape", "T_CloudDetail"))
+        if not all(isinstance(t, unreal.VolumeTexture) for t in (weather_texture, shape_texture, detail_texture)):
+            raise RuntimeError("Build Perihelion's shared cloud volumes before creating a weather front")
+    else:
+        folder, name = f"{ROOT}/Materials", "M_Clouds"
+        weather_texture, shape_texture, detail_texture = cloud_textures()
+    path = f"{folder}/{name}"
     kept = unchanged(path, stamp)
     if kept:
         return kept
     # The asset is made afresh each time: clearing a material's nodes leaves its Volumetric Advanced
     # Output node behind, and a second one beside it stops the material compiling ("can contain
     # only one"), at which point the engine quietly draws no clouds at all.
+    if lab_front and ASSETS.does_asset_exist(path):
+        raise RuntimeError(f"Unexpected Lab weather material at {path}")
     if ASSETS.does_asset_exist(path) and not ASSETS.delete_asset(path):
         raise RuntimeError("M_Clouds: the old material could not be removed")
-    material = TOOLS.create_asset("M_Clouds", f"{ROOT}/Materials", unreal.Material, unreal.MaterialFactoryNew())
+    material = TOOLS.create_asset(name, folder, unreal.Material, unreal.MaterialFactoryNew())
     if not material:
         raise RuntimeError("M_Clouds: the material could not be created")
     material.set_editor_property("material_domain", unreal.MaterialDomain.MD_VOLUME)
@@ -2946,7 +3109,13 @@ def make_cloud_material():
     attributes = expr(unreal.MaterialExpressionCloudSampleAttribute, -900, 120)
     centre = vector("PlanetCentre", (0.0, 0.0, 0.0, 0.0), 480)
     rotation = vector("PlanetRotation", (0.0, 0.0, 0.0, 1.0), 640)
-    weather_node = volume(weather_texture, 260)
+    if lab_front:
+        weather_node = expr(unreal.MaterialExpressionTextureObjectParameter, -900, 260)
+        weather_node.set_editor_property("texture", weather_texture)
+        weather_node.set_editor_property("parameter_name", "FrontWeather")
+        weather_node.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+    else:
+        weather_node = volume(weather_texture, 260)
     coverage = scalar("Coverage", 0.42, 800)
     soft = scalar("Soft", 0.10, 850)
     sources = [("WP", world, ""), ("Centre", centre, ""), ("Rot", rotation, "RGBA"),
@@ -2975,6 +3144,12 @@ def make_cloud_material():
                # Most cloud a system's heart can hold, and how far the billow lookup wanders (in repeats).
                ("Fill", scalar("Fill", 0.9, 1600), ""), ("Wander", scalar("Wander", 0.2, 1700), ""),
                ("Debug", scalar("Debug", 0.0, 1800), "")]
+    if limb_fade:
+        radius = scalar("PlanetRadiusCm", 500000.0, 2700)
+        sources.extend([("RadiusCm", radius, ""), ("LimbFade", scalar("LimbFade", 0., 3000), "")])
+        if from_cloud_top:
+            sources.extend([("LimbTopR", scalar("LimbTopR", 1.14, 3100), ""),
+                            ("LimbClearanceR", scalar("LimbClearanceR", .055, 3200), "")])
     custom = expr(unreal.MaterialExpressionCustom, -300, 0)
     inputs = []
     for input_name, _, _ in sources:
@@ -2983,7 +3158,7 @@ def make_cloud_material():
         inputs.append(entry)
     custom.set_editor_property("inputs", inputs)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    custom.set_editor_property("code", CLOUD_CODE)
+    custom.set_editor_property("code", density)
     for input_name, node, pin in sources:
         connect(node, pin, custom, input_name)
     # In a volume material the Subsurface Colour pin is extinction; Base Colour is the cloud's albedo.
@@ -2994,15 +3169,18 @@ def make_cloud_material():
     # against the stars, faintly grey, and no longer a lamp.
     lit = expr(unreal.MaterialExpressionCustom, -300, 380)
     lit_sources = [("WP", world, ""), ("Centre", centre, ""), ("Sun", expr(unreal.MaterialExpressionSkyAtmosphereLightDirection, -900, 2600), ""),
-                   ("RadiusCm", scalar("PlanetRadiusCm", 500000.0, 2700), ""), ("Unlit", scalar("Unlit", 2e-5, 2800), "")]
+                   ("RadiusCm", radius if limb_fade else scalar("PlanetRadiusCm", 500000.0, 2700), ""),
+                   ("Unlit", scalar("Unlit", 2e-5, 2800), "")]
+    if lab_front:
+        lit_sources.append(("Transmission", vector("CloudTransmission", (1., 1., 1., 0.), 2900), "RGBA"))
     lit_inputs = []
     for input_name, _, _ in lit_sources:
         entry = unreal.CustomInput()
         entry.set_editor_property("input_name", input_name)
         lit_inputs.append(entry)
     lit.set_editor_property("inputs", lit_inputs)
-    lit.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    lit.set_editor_property("code", CLOUD_LIT_CODE)
+    lit.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3 if lab_front else unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    lit.set_editor_property("code", FRONT_LIT_CODE if lab_front else CLOUD_LIT_CODE)
     for input_name, node, pin in lit_sources:
         connect(node, pin, lit, input_name)
     shaded = expr(unreal.MaterialExpressionMultiply, -100, 320)
@@ -3043,7 +3221,7 @@ def make_cloud_material():
     # Without this flag the engine skips the clouds, and its sky-light capture then crashes on the
     # cloud image it expected.
     material.set_editor_property("used_with_volumetric_cloud", True)
-    return finish_material(material, stamp, "M_Clouds")
+    return finish_material(material, stamp, name)
 
 
 MIST_CODE = r"""
@@ -3484,13 +3662,162 @@ return min(colour, 60000.0);
 """
 
 
-def make_underwater_material(folder=None, chop_anim=None, turbidity=1.):
+def focused_underwater(code):
+    """Opt-in Lab variant using the four refracted depth planes baked by caustics.py."""
+    start, end = "    // Caustics: the waves", "    float3 lit = Scene.rgb * exp(-Kd"
+    if code.count(start) != 1 or code.count(end) != 1:
+        raise ValueError("Unexpected underwater code")
+    return code[:code.index(start)] + r"""
+    float3 toSun = normalize(SunDir.xyz);
+    float sunUp = saturate(dot(upP, toSun));
+    float direct = sunUp * exp(-bedDepth * .12);
+    // Keep average light in distant or murky water. No wave fetches at night.
+    float strength = CausticGain * smoothstep(.008, .08, direct * through.b)
+                     * (1. - smoothstep(16., 46., water));
+    float net = .625;
+    [branch] if (strength > 0.)
+    {
+        // Trace back up through water (n=4/3). Project the wave footprint
+        // onto three fixed planes of the planet's co-rotating frame. A dot
+        // with the tangent of the hit point itself would be zero everywhere.
+        float3 tangent = .75 * (toSun - sunUp * upP);
+        float3 ray = upP + tangent * rsqrt(max(.4375, 1. - dot(tangent, tangent)));
+        float3 p = ((WP - SeaCentre.xyz)*.01 + bedDepth * ray) / CausticMetres;
+        float when = frac(Time / (WaveLoop * sqrt(CausticMetres / WaveLoopMetres)));
+        float3 w = upP * upP;
+        w = w * w * w;
+        w /= w.x + w.y + w.z;
+        float4 flux = w.x * Chop.SampleLevel(ChopSampler, float3(p.yz, when), 0)
+                    + w.y * Chop.SampleLevel(ChopSampler, float3(p.zx, when + .37), 0)
+                    + w.z * Chop.SampleLevel(ChopSampler, float3(p.xy, when + .68), 0);
+        float3 t = saturate((bedDepth / CausticMetres - float3(.12,.27,.47)) / float3(.15,.20,.28));
+        float4 layers = float4(1.-t.x, t.x-t.y, t.y-t.z, t.z);
+        float lightRatio = dot(flux, layers) * (255./32.);
+        net *= lerp(1., lightRatio, strength);
+    }
+    float focus = net * direct;
+""" + code[code.index(end):]
+
+
+def rippled_window(code):
+    """Opt in to a wave-normal view of the sky. Keep the seabed and old material stamps intact."""
+    start, end = "if (toSurface)", "    // Below, everything"
+    if code.count(start) != 1 or code.count(end) != 1:
+        raise ValueError("Unexpected underwater surface code")
+    return code[:code.index(start)] + r"""
+[branch] if (toSurface)
+{
+    // At grazing angles the displaced surface can suddenly shorten the
+    // visible path from hundreds of metres to a few. Fade the *excess*
+    // over water radiance to zero at the local horizon, even on a wave.
+    float3 up = normalize(oc);
+    float elevation = dot(dir, up);
+    float weight = smoothstep(.012, .18, elevation) * smoothstep(.008, .06, through.b);
+    colour = glow;
+    [branch] if (weight > 0.)
+    {
+        // Intersect the mean sphere, regardless of whether the rasterized
+        // wave or the sky supplied depth. Rationalized near the waterline.
+        float gap = under * 100. * (2. * SeaRadiusCm - under * 100.);
+        float exitCm = gap / max(.001, sqrt(b*b + gap) + b);
+        float3 p = (oc + exitCm * dir) * (.01 / CausticMetres);
+        float cycles = Time / (WaveLoop * sqrt(CausticMetres / WaveLoopMetres));
+        float phase = frac(cycles);
+        float3 w = up * up;
+        w = w * w * w;
+        w /= w.x + w.y + w.z;
+        // Same spectrum, planes and time offsets as the seabed light.
+        // The irradiance volume itself does not encode wave normals.
+        float2 yz = 2. * SurfaceWave.SampleLevel(SurfaceWaveSampler, float3(p.yz, phase), 0).rg - 1.;
+        float2 zx = 2. * SurfaceWave.SampleLevel(SurfaceWaveSampler, float3(p.zx, phase+.37), 0).rg - 1.;
+        float2 xy = 2. * SurfaceWave.SampleLevel(SurfaceWaveSampler, float3(p.xy, phase+.68), 0).rg - 1.;
+        float3 slope = w.x * float3(0., yz) + w.y * float3(zx.y, 0., zx.x) + w.z * float3(xy, 0.);
+        // Wind ripples break up the broad undulations at arm's length.
+        // Fade before the compressed grazing footprint becomes subpixel.
+        float detail = (1. - smoothstep(.7, 2., exitCm * .01 / (CausticMetres * elevation)));
+        [branch] if (detail > 0.)
+        {
+            float3 q = p * 8.6;
+            float t = frac(cycles * sqrt(8.6));
+            float2 a = 2. * SurfaceWave.SampleLevel(SurfaceWaveSampler, float3(q.yz, t+.63), 0).rg - 1.;
+            float2 c2 = 2. * SurfaceWave.SampleLevel(SurfaceWaveSampler, float3(q.zx, t+.17), 0).rg - 1.;
+            float2 d = 2. * SurfaceWave.SampleLevel(SurfaceWaveSampler, float3(q.xy, t+.39), 0).rg - 1.;
+            slope += .63 * detail * (w.x * float3(0., a) + w.y * float3(c2.y, 0., c2.x) + w.z * float3(d, 0.));
+        }
+        float3 normal = normalize(up - SurfaceChop * (slope - up * dot(up, slope)));
+        float mu = saturate(dot(dir, normal));
+        float down = -dot(reflect(dir, normal), up);
+        float3 extra = glow * clamp(.21 - .28 * elevation + 1.1 * (elevation - down), -.42, .66);
+
+        // From water to air: total internal reflection below cos(theta)
+        // 0.6614. Smooth over unresolved ripples instead of a hard rim.
+        float transmission = smoothstep(.615, .71, mu);
+        [branch] if (transmission > 0.)
+        {
+            float3 skyDir = (dir - mu * normal) * (4./3.)
+                          + normal * sqrt(saturate((16.*mu*mu - 7.) / 9.));
+            float skyUp = dot(skyDir, up);
+            float3 sun = normalize(SunDir.xyz);
+            float day = smoothstep(-.05, .15, dot(sun, up));
+            float3 light = Light * Bright / 3.14159;
+            // Rays near the rim often leave the viewport. Fade into a
+            // bounded sky estimate before either screen edge, never smear
+            // edge pixels or sample land below the horizon into the window.
+            float3 sky = light * lerp(float3(.002,.005,.008), float3(.021,.041,.054), day)
+                       * (.64 + .64 * saturate(skyUp));
+            float4 clip = mul(float4(skyDir, 0.), ResolvedView.TranslatedWorldToClip);
+            float2 ndc = clip.xy / max(.001, clip.w);
+            float valid = (clip.w > .001 && !onSurface) ? smoothstep(.01,.16, skyUp)
+                          * (1. - smoothstep(.78, .99, max(abs(ndc.x), abs(ndc.y)))) : 0.;
+            [branch] if (valid > 0.)
+            {
+                float2 uv = ViewportUVToSceneTextureUV(.5 + float2(.5, -.5)*ndc, PPI_PostProcessInput0);
+                float3 sampled = SceneTextureLookup(Parameters, uv, PPI_PostProcessInput0, true).rgb;
+                sky = lerp(sky, max(sampled, 0.) * .43 + sky * .61, valid);
+            }
+            float glint = pow(saturate(dot(skyDir, sun)), 420.);
+            sky += light * day * glint * float3(.96, .86, .74);
+            float peak = max(dot(sky, float3(.3,.59,.11)), .0001);
+            sky *= min(1., 12. * dot(glow, float3(.3,.59,.11)) / peak);
+            extra = lerp(extra, sky, transmission);
+        }
+        colour += through * weight * extra;
+    }
+}
+else
+{
+""" + code[code.index(end):]
+
+
+def single_layer_waterline(code):
+    """Use the actual wave surface in deferred Lab maps, independently of seabed lighting."""
+    start, end = "float fromCentre = ", "bool toSurface = "
+    if code.count(start) != 1 or code.count(end) != 1:
+        raise ValueError("Unexpected waterline code")
+    return code[:code.index(start)] + r"""
+// A breaking wave may be below the eye while a nearby sandbar is above it.
+// Keep the sphere test for distant sky rays that never hit a water pixel.
+bool onSurface = abs(LayerModel.r - float(SHADINGMODELID_SINGLELAYERWATER)) < .25;
+""" + code[code.index(end):]
+
+
+def make_underwater_material(folder=None, chop_anim=None, turbidity=1., *, caustics=None, surface=None,
+                             use_water_id=False):
     """The view from under the sea (APerihelionSkyRig's post-process while the eye is below the water)."""
     if chop_anim is None:
         chop_anim = water_maps()["chop_anim"]
     folder = folder or f"{ROOT}/Materials"
     path = f"{folder}/M_Underwater"
-    stamp = stamp_of("underwater-v11", UNDERWATER_CODE, turbidity, chop_anim, WAVE_LOOP_S, WAVE_LOOP_METRES)
+    code = focused_underwater(UNDERWATER_CODE) if caustics else UNDERWATER_CODE
+    if surface is not None:
+        code = rippled_window(code)
+    if use_water_id:
+        code = single_layer_waterline(code)
+    stamp = stamp_of("underwater-v11", code, turbidity, chop_anim, WAVE_LOOP_S, WAVE_LOOP_METRES)
+    if caustics:
+        stamp = stamp_of(stamp, caustics["tile_m"], caustics["contrast"])
+    if surface is not None:
+        stamp = stamp_of(stamp, surface, caustics["surface_chop"])
     kept = unchanged(path, stamp)
     if kept:
         return kept
@@ -3531,7 +3858,18 @@ def make_underwater_material(folder=None, chop_anim=None, turbidity=1.):
                ("SunDir", vector("SunDir", (0.0, 0.0, 1.0)), ""), ("Light", scalar("Light", 100000.0), ""), ("Bright", scalar("Bright", 1.0), ""),
                ("Chop", chop, ""), ("WaveLoop", scalar("WaveLoop", WAVE_LOOP_S), ""), ("WaveLoopMetres", scalar("WaveLoopMetres", WAVE_LOOP_METRES), ""),
                ("Turbidity", scalar("Turbidity", turbidity), ""),
-               ("CausticMetres", scalar("CausticMetres", 3.5), ""), ("CausticGain", scalar("CausticGain", 9.0), "")]
+               ("CausticMetres", scalar("CausticMetres", caustics["tile_m"] if caustics else 3.5), ""),
+               ("CausticGain", scalar("CausticGain", caustics["contrast"] if caustics else 9.), "")]
+    if use_water_id:
+        model = expr(unreal.MaterialExpressionSceneTexture)
+        model.set_editor_property("scene_texture_id", unreal.SceneTextureId.PPI_SHADING_MODEL_ID)
+        sources.append(("LayerModel", model, "Color"))
+    if surface is not None:
+        waves = expr(unreal.MaterialExpressionTextureObject)
+        waves.set_editor_property("texture", surface)
+        waves.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+        sources.extend([("SurfaceWave", waves, ""),
+                        ("SurfaceChop", scalar("SurfaceChop", caustics["surface_chop"]), "")])
     custom = expr(unreal.MaterialExpressionCustom, -300)
     inputs = []
     for name, _, _ in sources:
@@ -3540,7 +3878,7 @@ def make_underwater_material(folder=None, chop_anim=None, turbidity=1.):
         inputs.append(entry)
     custom.set_editor_property("inputs", inputs)
     custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-    custom.set_editor_property("code", UNDERWATER_CODE)
+    custom.set_editor_property("code", code)
     for name, node, pin in sources:
         connect(node, pin, custom, name)
     connect_property(custom, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)

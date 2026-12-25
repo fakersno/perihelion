@@ -2,9 +2,8 @@
 // at a time: a square patch of sea OCEAN_N texels across, repeating every PatchM metres. Several cascades of
 // unrelated sizes are laid over one another (UPerihelionOceanSim), so no repeat is ever seen.
 //
-// SpectrumCS: each wave's amplitude now, from its amplitude at the start (H0, made once on the CPU) and its
-// speed (deep water: omega = sqrt(g k)); and the spectra of the seven fields the surface is built from.
-// FftCS: inverse Fourier transforms of those spectra, rows then columns, each row in group-shared memory.
+// RowFftCS: evolve the initial wave amplitudes H0 and immediately transform each row of spectra.
+// ColumnFftCS: finish the inverse Fourier transform along the columns using the same butterflies.
 // AssembleCS: the moved surface (sideways move, height), its slope, how much it is squeezed (the Jacobian)
 // and the foam where it folds, into the textures the sea's materials read.
 //
@@ -34,8 +33,7 @@ float PatchM;
 float Choppiness;
 float Gravity;
 
-[numthreads(8, 8, 1)]
-void SpectrumCS(uint3 Id : SV_DispatchThreadID)
+void Spectrum(uint2 Id, out float4 aOut, out float4 bOut)
 {
 	const int2 n = int2(Id.xy) - int2(Id.x >= OCEAN_N / 2 ? OCEAN_N : 0, Id.y >= OCEAN_N / 2 ? OCEAN_N : 0);
 	const float2 k = float2(n) * (2.0 * OCEAN_PI / PatchM);
@@ -61,28 +59,18 @@ void SpectrumCS(uint3 Id : SV_DispatchThreadID)
 	const float2 c1 = h + CI(dxz);
 	const float2 c2 = hx + CI(hz);
 	const float2 c3 = dxx + CI(dzz);
-	SpecA[Id.xy] = float4(c0, c1);
-	SpecB[Id.xy] = float4(c2, c3);
+	aOut = float4(c0, c1);
+	bOut = float4(c2, c3);
 }
 
 // -------------------------------------------------------------------------------------------- FFT ---
 // Stockham radix-2, inverse (x(n) = sum X(k) e^(+2 pi i k n / N)), N / 2 butterflies per stage, one row
 // (or column) per group. Each element is four complex numbers (two float4s), transformed together.
-uint Horizontal;
 groupshared float4 FftA[2][OCEAN_N];
 groupshared float4 FftB[2][OCEAN_N];
 
-[numthreads(OCEAN_N / 2, 1, 1)]
-void FftCS(uint3 Group : SV_GroupID, uint3 Thread : SV_GroupThreadID)
+void InverseFft(uint j, uint2 p0, uint2 p1, float4 a0, float4 a1, float4 b0, float4 b1)
 {
-	const uint j = Thread.x;
-	const uint lane = Group.x;
-	const uint2 p0 = Horizontal ? uint2(j, lane) : uint2(lane, j);
-	const uint2 p1 = Horizontal ? uint2(j + OCEAN_N / 2, lane) : uint2(lane, j + OCEAN_N / 2);
-	// The first butterfly reads exactly the texels this thread loads. The last writes
-	// exactly its two outputs. Only intermediate stages exchange data with other lanes.
-	float4 a0 = SpecA[p0], a1 = SpecA[p1];
-	float4 b0 = SpecB[p0], b1 = SpecB[p1];
 	[unroll] for (uint stage = 0; stage < OCEAN_LOG2; ++stage)
 	{
 		const uint ns = 1u << stage;
@@ -114,6 +102,27 @@ void FftCS(uint3 Group : SV_GroupID, uint3 Thread : SV_GroupThreadID)
 			b1 = FftB[dst][j + OCEAN_N / 2];
 		}
 	}
+}
+
+[numthreads(OCEAN_N / 2, 1, 1)]
+void RowFftCS(uint3 Group : SV_GroupID, uint3 Thread : SV_GroupThreadID)
+{
+	const uint2 p0 = uint2(Thread.x, Group.x);
+	const uint2 p1 = p0 + uint2(OCEAN_N / 2, 0);
+	// Each bin feeds exactly one first-stage butterfly. Keep the two spectra
+	// in float registers until then, avoiding a full texture write/read pair.
+	float4 a0, a1, b0, b1;
+	Spectrum(p0, a0, b0);
+	Spectrum(p1, a1, b1);
+	InverseFft(Thread.x, p0, p1, a0, a1, b0, b1);
+}
+
+[numthreads(OCEAN_N / 2, 1, 1)]
+void ColumnFftCS(uint3 Group : SV_GroupID, uint3 Thread : SV_GroupThreadID)
+{
+	const uint2 p0 = uint2(Group.x, Thread.x);
+	const uint2 p1 = p0 + uint2(0, OCEAN_N / 2);
+	InverseFft(Thread.x, p0, p1, SpecA[p0], SpecA[p1], SpecB[p0], SpecB[p1]);
 }
 
 // --------------------------------------------------------------------------------------- assemble ---

@@ -25,7 +25,12 @@ UPerihelionGroundPatchComponent::UPerihelionGroundPatchComponent(const FObjectIn
 void UPerihelionGroundPatchComponent::TickComponent(const float DeltaTime, const ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-	const APerihelionBody* Body = Cast<APerihelionBody>(GetOwner());
+	APerihelionBody* Body = Cast<APerihelionBody>(GetOwner());
+	if (Body)
+	{
+		// The character already waits for this component before its first sweep.
+		Body->UpdateScatterCollision(DeltaTime);
+	}
 	const UPerihelionBodyDefinition* D = Body ? Body->Definition.Get() : nullptr;
 	const APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
 	if (!D || !Player || D->TerrainChunks.IsEmpty() || !D->CollisionChunks.IsEmpty())

@@ -75,7 +75,9 @@ def check_shading():
                 if (node := unreal.find_object(mat, f"MaterialExpressionCustom_{i}"))]
 
     cloud = load("Materials/M_Clouds")
-    assert build["CLOUD_CODE"].strip() in custom_codes(cloud)
+    codes = custom_codes(cloud)
+    for name in ("CLOUD_CODE", "CLOUD_COVER_CODE", "CLOUD_LIT_CODE"):
+        assert build[name].strip() in codes, name
     assert assets.get_metadata_tag(cloud, "PerihelionStamp") == build["cloud_stamp"](build["CLOUD_CODE"])
     count = 0
     for suffix in ("", "_Alabaster", "_Vesper", "_Earth"):

@@ -288,6 +288,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Atmosphere") double CloudBaseM = 0.0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Atmosphere") double CloudThicknessM = 0.0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Atmosphere") TObjectPtr<UMaterialInterface> CloudMaterial;
+	/** Local billow and extinction parameters for the fronts preset. Empty keeps the system weather. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Atmosphere") TMap<FName, float> FrontCloudParameters;
+	/** Eastward offset of the frontal weather around the local spin axis, preserving its latitude belts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Atmosphere", meta = (Units = "deg")) float FrontLongitudeDeg = 0.f;
+	/** Maximum low-sun attenuation for a local cloud deck, in exposure stops. Zero keeps the existing lighting. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Atmosphere", meta = (ClampMin = "0", ClampMax = "16")) float TwilightExtinctionEV = 0.f;
+	/** Optional direction field for fronts. Other presets keep the parent material's weather map. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Atmosphere") TObjectPtr<class UVolumeTexture> FrontWeather;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain") FPerihelionTerrainSettings Terrain;
 

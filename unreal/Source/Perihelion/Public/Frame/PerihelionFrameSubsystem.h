@@ -44,6 +44,7 @@ public:
 	void UnregisterBody(APerihelionBody* Body);
 	void RegisterRider(UObject* Rider);
 	void UnregisterRider(UObject* Rider);
+	TConstArrayView<TWeakObjectPtr<UObject>> GetRiders() const { return Riders; }
 
 	/** The actor whose position chooses the reference frame (the player's pawn). */
 	void SetObserver(AActor* Actor) { Observer = Actor; }

@@ -15,72 +15,27 @@ Perihelion 是一套运行在 Unreal Engine 5.8 上的写实太阳系探索沙�
 > （`unreal/Source/` 下的 `Perihelion` / `PerihelionEditor` / `PerihelionShaders` 模块、`unreal/Shaders/`、
 > `unreal/Config/`、`unreal/Perihelion.uproject`）。Unreal 工程中的 Content 资产、第三方插件与引擎二进制不包含在仓库中。
 >
-> **AI 设计入口**　[Planet Lab 使用说明](docs/PLANET_LAB_ZH.md) · [Codex 美术指导技能](.agents/skills/planet-art-director/SKILL.md) · [十份星球配方](unreal/Tools/planet_lab/examples/)
+> [星球表现](#星球表现) · [自由探索](docs/PLANET_LAB_ZH.md#自由探索) · [Planet Lab 使用说明](docs/PLANET_LAB_ZH.md) · [Codex 美术指导技能](.agents/skills/planet-art-director/SKILL.md) · [星球配方库](unreal/Tools/planet_lab/examples/)
 >
 > 由当前对话里的多模态 AI 负责理解描述、看图选稿和修改设计。生成器在本地校验 JSON、烘焙地形、生成预览并可调用 UE 拍摄。仓库不含模型权重、推理服务或训练代码。
 
-## Planet Lab · 自由探索
-
-[澜针海](unreal/Tools/planet_lab/examples/koru.json) 保留了潟湖和潮间带，沿岸分布湿岩、灌丛和蕨类。[绛翼浮屿](unreal/Tools/planet_lab/examples/soryn.json) 改为风化断崖与干草高地，移除了悬空山体和高饱和度的帆树。两颗岩石星都可以步行、潜泳、上浮、起飞和着陆。
-
-两颗星球复用工程中的扫描岩石、植物和草甸材质。默认海草由现有高草模拟。可在 [生态配方](docs/PLANET_LAB_ZH.md#写实海岸与高地) 中换用已通过 Bridge 或 Fab 导入的静态网格。已有本地 UE 工程和运行时资产时，可按[启动说明](docs/PLANET_LAB_ZH.md#自由探索)运行独立关卡。
-
-| 澜针海 · 新版海岸 | 绛翼浮屿 · 新版高地 |
-| --- | --- |
-| [![澜针海海岸](media/exploration/koru_coast.png)](media/exploration/koru_coast.png) | [![绛翼浮屿高地](media/exploration/soryn_highland.png)](media/exploration/soryn_highland.png) |
-
-<details>
-<summary>查看两颗星球的第一人称实机对比与帧率</summary>
-
-两版的高度场逐字节一致。陆地复用旧关卡保存的出生方向，潜水复用同一海岸起点。下表为相同输入序列的同一时刻，点击查看 UE 原图。克隆后也可在浏览器打开 [交互对比页](media/exploration/index.html) 拖动分界线。
-
-| 路线 | 旧版 | 新版 |
-| --- | --- | --- |
-| 澜针海 · 陆地 | ![旧版山坡](media/exploration/koru_ground_before.png) | ![新版山坡](media/exploration/koru_ground_after.png) |
-| 澜针海 · 潜水 | ![旧版潟湖](media/exploration/koru_sea_before.png) | ![新版潟湖](media/exploration/koru_sea_after.png) |
-| 绛翼浮屿 · 陆地 | ![旧版高地](media/exploration/soryn_ground_before.png) | ![新版高地](media/exploration/soryn_ground_after.png) |
-| 绛翼浮屿 · 潜水 | ![旧版浅海](media/exploration/soryn_sea_before.png) | ![新版浅海](media/exploration/soryn_sea_after.png) |
-
-UE 5.8 独立游戏进程，RTX 5070 Laptop GPU，1440 × 1080，关闭光线追踪。截图与计时分开运行。下列数字是两次无截图测试各自的平均 FPS。陆地包含步行和起飞，海岸往返包含步行、潜水、上浮、飞行和着陆。潜水段取自同一轮海岸往返。短时测量会受本机负载影响。
-
-| 线路 | 旧版 FPS | 新版 FPS |
-| --- | ---: | ---: |
-| 澜针海 · 陆地 | 92.7 / 80.8（均值 86.8） | 111.9 / 110.6（均值 111.3） |
-| 澜针海 · 海岸往返 | 91.7 / 81.0（均值 86.4） | 98.4 / 103.8（均值 101.1） |
-| 澜针海 · 潜水段 | 103.4 / 91.2（均值 97.3） | 113.8 / 114.8（均值 114.3） |
-| 绛翼浮屿 · 陆地 | 99.4 / 95.6（均值 97.5） | 117.1 / 123.0（均值 120.1） |
-| 绛翼浮屿 · 海岸往返 | 124.3 / 122.6（均值 123.5） | 126.1 / 120.3（均值 123.2） |
-| 绛翼浮屿 · 潜水段 | 129.5 / 129.2（均值 129.4） | 133.7 / 128.9（均值 131.3） |
-
-[查看帧数、计时区间、出生坐标和输入序列](media/exploration/performance.json)
-
-</details>
-
-## Planet Lab · 四个实机示例
-
-这四张图来自 UE 5.8 独立关卡的游戏画面，分辨率为 1440 × 1080。点击图片可查看原图，点击星球名称可查看生成配方。
-
-| [琥珀颂 · Orison](unreal/Tools/planet_lab/examples/orison.json) | [暮晶林 · Opal](unreal/Tools/planet_lab/examples/opal.json) |
-| --- | --- |
-| [![琥珀颂的风眼与金色行星环](media/lab_orison.png)](media/lab_orison.png) | [![暮晶林的蓝紫晶簇](media/lab_opal.png)](media/lab_opal.png) |
-| **种子 514**　赤铜色风眼卷起青蓝云带。金色行星环的明暗随光照方向变化。 | **种子 631**　银蓝色窄环下，冰蓝与粉紫两种晶簇沿断层成林。 |
-| [赤岩天门 · Solace](unreal/Tools/planet_lab/examples/solace.json) | [绯伞泽 · Vael](unreal/Tools/planet_lab/examples/vael.json) |
-| [![赤岩天门的沉积岩拱桥](media/lab_solace.png)](media/lab_solace.png) | [![绯伞泽的伞菌与发光蕨丛](media/lab_vael.png)](media/lab_vael.png) |
-| **种子 140**　一座跨度约 1.26 公里的岩拱横跨峡谷。石桥用独立网格保留桥洞与悬挑。 | **种子 886**　高低两层伞菌与林下蕨丛共享生境，根据空间、海拔、坡度和霜盖筛选落点。 |
-
-在 `unreal/` 目录运行以下命令。前两条只需 Python 和仓库根目录的依赖，最后一条需要完成本地 UE 工程构建并备齐基础资产。
-
-```powershell
-python Tools/planet_lab schema
-python Tools/planet_lab draft Tools/planet_lab/examples/orison.json --count 3
-python Tools/planet_lab build Tools/planet_lab/examples/vael.json --size 512 --capture
-```
-
-每个候选都带有可重放的 JSON 配方。气态星直接生成动态云顶，岩石星烘焙高度场。选定设计后可在独立的 Lab 关卡里检查轨道、晨昏线和地标近景。原有 System 保持独立。
-
 ## 星球表现
 
-以下截图是管线构建的 Cinnabar、Hush、Mercury、Vesper 与 Alabaster 在 Unreal Engine 5.8 中的实时渲染（1600×900，通过 `PerihelionCapture` 的自由相机批量拍摄）。
+### 霜脊湾与赭金潮汐
+
+两颗岩质星球使用同一套 Planet Lab 管线生成。左侧是冰川切开的峡湾，右侧是断崖与沉积浅滩。下图均为 Unreal Engine 5.8.3 独立游戏进程的实机截图，点击可查看 1440 × 1080 原图。
+
+| [霜脊湾 · Skael](unreal/Tools/planet_lab/examples/skael.json)　种子 47313 | [赭金潮汐 · Ambara](unreal/Tools/planet_lab/examples/ambara.json)　种子 95087 |
+| :---: | :---: |
+| [![霜脊湾的冰雪山脊与深蓝色水道](media/planet-lab/skael_orbit.png)](media/planet-lab/skael_orbit.png)<br><sub><b>轨道</b> · 冰雪山脊与深蓝色水道</sub> | [![赭金潮汐的赭色台地与青绿色内海](media/planet-lab/ambara_orbit.png)](media/planet-lab/ambara_orbit.png)<br><sub><b>轨道</b> · 赭色台地与青绿色内海</sub> |
+| [![霜脊湾的两侧山脊夹出的狭长峡湾](media/planet-lab/skael_flight.png)](media/planet-lab/skael_flight.png)<br><sub><b>低空</b> · 两侧山脊夹出的狭长峡湾</sub> | [![赭金潮汐的海面逆光与离岸岩岛](media/planet-lab/ambara_flight.png)](media/planet-lab/ambara_flight.png)<br><sub><b>低空</b> · 海面逆光与离岸岩岛</sub> |
+| [![霜脊湾的波浪拍上灰黑碎石滩](media/planet-lab/skael_shore.png)](media/planet-lab/skael_shore.png)<br><sub><b>海岸</b> · 波浪拍上灰黑碎石滩</sub> | [![赭金潮汐的浅滩上的湿沙与红褐色砾石](media/planet-lab/ambara_shore.png)](media/planet-lab/ambara_shore.png)<br><sub><b>海岸</b> · 浅滩上的湿沙与红褐色砾石</sub> |
+| [![霜脊湾的碎石之间的海草](media/planet-lab/skael_seabed.png)](media/planet-lab/skael_seabed.png)<br><sub><b>水下</b> · 碎石之间的海草</sub> | [![赭金潮汐的沙地上的水波焦散与海草床](media/planet-lab/ambara_seabed.png)](media/planet-lab/ambara_seabed.png)<br><sub><b>水下</b> · 沙地上的水波焦散与海草床</sub> |
+| [![霜脊湾的暗色山脊下的冷蓝海湾](media/planet-lab/skael_twilight.png)](media/planet-lab/skael_twilight.png)<br><sub><b>日落后</b> · 暗色山脊下的冷蓝海湾</sub> | [![赭金潮汐的远岸剪影与海面余晖](media/planet-lab/ambara_twilight.png)](media/planet-lab/ambara_twilight.png)<br><sub><b>日落后</b> · 远岸剪影与海面余晖</sub> |
+
+### Cinnabar、Hush、Mercury、Vesper 与 Alabaster
+
+以下为 Unreal Engine 5.8 中通过 `PerihelionCapture` 自由相机拍摄的 1600 × 900 实机画面。
 
 <table>
 <tr>
@@ -104,6 +59,43 @@ python Tools/planet_lab build Tools/planet_lab/examples/vael.json --size 512 --c
 <td align="center"><img src="media/alabaster_atolls.jpg" width="100%" alt="Alabaster Lace atolls"><br><sub><b>Alabaster · The Lace 环礁群</b> — 浅海台地上的七个环礁与泻湖</sub></td>
 </tr>
 </table>
+
+## Planet Lab · 自由探索
+
+霜脊湾用冰川支谷、岩层节理和碎石滩塑造海岸，赭金潮汐用河流侵蚀与沉积塑造缓坡和浅海。两份配方分别控制云团分布、退浪时露出的湿沙、水下焦散和海草密度。改变天气或浪花时可以[复用地形网格](docs/PLANET_LAB_ZH.md#复用岩质地形)。
+
+在 `unreal/` 目录运行以下命令。查看参数和生成候选只需 Python 与仓库根目录的依赖。构建和游玩还需要已编译的 UE 工程与本地基础资产。
+
+```powershell
+python Tools/planet_lab schema
+python Tools/planet_lab draft Tools/planet_lab/examples/skael.json --count 3
+$world = python Tools/planet_lab build Tools/planet_lab/examples/skael.json --size 1024 --coast | ConvertFrom-Json
+python Tools/planet_lab play $world.key --shore day
+```
+
+将 `skael.json` 换成 `ambara.json` 可生成赭金潮汐。每份配方构建独立关卡，保留原有 System 地图。把 `day` 换成 `sunset`、`night` 或 `midnight` 可以从同一片海岸的不同时间出发。用 **WASD** 移动，**Shift** 加速，**V** 切换自由飞行，**空格 / 左 Ctrl** 控制上浮和下潜。
+
+[峡湾与沉积海岸](docs/PLANET_LAB_ZH.md#峡湾与沉积海岸) · [局地天气](docs/PLANET_LAB_ZH.md#用相同地形比较云层) · [水下光影与海草床](docs/PLANET_LAB_ZH.md#水下光影与海草床) · [五星回归测试](docs/ALABASTER_QA.md#五颗岩质星的回归)
+
+<details>
+<summary>澜针海与绛翼浮屿的历史性能记录</summary>
+
+[澜针海](unreal/Tools/planet_lab/examples/koru.json) 的潟湖与 [绛翼浮屿](unreal/Tools/planet_lab/examples/soryn.json) 的高地使用工程中的扫描岩石和植被。两版测试保持高度场和出生方向一致，复用相同的角色输入。详见[写实海岸与高地](docs/PLANET_LAB_ZH.md#写实海岸与高地)。
+
+UE 5.8 独立游戏进程，RTX 5070 Laptop GPU，1440 × 1080，关闭光线追踪。测试时关闭截图回读。下列数字是两次无截图测试各自的平均 FPS。陆地包含步行和起飞，海岸往返包含步行、潜水、上浮、飞行和着陆。潜水段取自同一轮海岸往返。短时测量会受本机负载影响。
+
+| 线路 | 旧版 FPS | 新版 FPS |
+| --- | ---: | ---: |
+| 澜针海 · 陆地 | 92.7 / 80.8（均值 86.8） | 111.9 / 110.6（均值 111.3） |
+| 澜针海 · 海岸往返 | 91.7 / 81.0（均值 86.4） | 98.4 / 103.8（均值 101.1） |
+| 澜针海 · 潜水段 | 103.4 / 91.2（均值 97.3） | 113.8 / 114.8（均值 114.3） |
+| 绛翼浮屿 · 陆地 | 99.4 / 95.6（均值 97.5） | 117.1 / 123.0（均值 120.1） |
+| 绛翼浮屿 · 海岸往返 | 124.3 / 122.6（均值 123.5） | 126.1 / 120.3（均值 123.2） |
+| 绛翼浮屿 · 潜水段 | 129.5 / 129.2（均值 129.4） | 133.7 / 128.9（均值 131.3） |
+
+[查看帧数、计时区间、出生坐标和输入序列](media/exploration/performance.json)
+
+</details>
 
 ## 与大模型 / AI 的关系（定位与边界）
 

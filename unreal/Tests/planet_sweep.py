@@ -1,4 +1,4 @@
-"""Compare two planet_profile.ps1 -Sweep runs. Use -NoReadback for cut timings."""
+"""Compare two planet_profile.ps1 -Sweep or -Five runs. Use -NoReadback for cut timings."""
 import argparse
 import csv
 import re
@@ -25,8 +25,13 @@ def measure(folder, locked=False, shuttle=False):
     order = [line.split("|")[0] for line in (folder / "list.txt").read_text().splitlines()]
     if list(views) != order[1:]:
         raise ValueError(f"Camera marker mismatch in {folder}")
-    indices = [header.index(key) for key in COUNTERS]
-    values = np.array([[float(row[i] or 0) if i < len(row) else 0.0 for i in indices] for row in rows])
+    # UE only registers LOD/rebase timers when invoked. Leave absent counters blank in reports.
+    values = np.full((len(rows), len(COUNTERS)), np.nan)
+    for col, key in enumerate(COUNTERS):
+        if key in COUNTERS[-2:] and key not in header:
+            continue
+        i = header.index(key)
+        values[:, col] = [float(row[i] or 0) if i < len(row) else 0.0 for row in rows]
     results = {}
     for name, following in zip(order[1:-1], order[2:]):
         data = values[views[name]:views[following]]
@@ -60,6 +65,19 @@ def main():
     parser.add_argument("after")
     args = parser.parse_args()
     a, b = ROOT / args.before, ROOT / args.after
+    if any((folder / "System").is_dir() for folder in (a, b)):
+        for world in ("System", "Vesper"):
+            print(world)
+            compare(a / world, b / world)
+    else:
+        compare(a, b)
+
+
+def csv_values(stats):
+    return ["" if np.isnan(v) else v for v in np.round(stats, 4)]
+
+
+def compare(a, b):
     if (a / "list.txt").read_bytes() != (b / "list.txt").read_bytes():
         raise ValueError("Camera lists differ")
     logs = [(folder / "game.log").read_text(errors="replace") for folder in (a, b)]
@@ -68,7 +86,7 @@ def main():
     if any("-NullRHI" in log for log in logs):
         raise ValueError("CPU smoke captures have no GPU counters")
     for option in ("-PerihelionNoReadback", "-Deterministic", r"-FPS=\d+", r"-PerihelionWeather=\w+",
-                   r"-ResX=\d+", r"-ResY=\d+"):
+                   r"-ResX=\d+", r"-ResY=\d+", "-PerihelionKeepScatter", r":StartBody=\w+"):
         if re.findall(option, logs[0]) != re.findall(option, logs[1]):
             raise ValueError(f"Different {option} settings")
     locked = "-Deterministic" in logs[0]
@@ -90,15 +108,16 @@ def main():
                              "lod_sum_ms", "rebase_sum_ms"])
             for name in old:
                 for run, stats in (("before", old), ("after", new)):
-                    writer.writerow([name, run, *np.round(stats[name], 4)])
+                    writer.writerow([name, run, *csv_values(stats[name])])
         return
+    start_body = "vesper" if ":StartBody=vesper" in logs[0] else "alabaster"
     if "-PerihelionNoReadback" in logs[0]:
         if any(list(folder.glob("*.png")) for folder in (a, b)):
             raise ValueError("Unexpected screenshot readback")
-        if check_run(a, False)[0] != check_run(b, False)[0]:
+        if check_run(a, False, start_body)[0] != check_run(b, False, start_body)[0]:
             raise ValueError("Reference sequence changed")
     else:
-        errors = compare_views(a, b, legacy=False)
+        errors = compare_views(a, b, legacy=False, start_body=start_body)
         report(a, b, old, new, errors, sweep=True, locked=locked)
         print("RGB MAE", {v: round(float(m), 2) for v, (m, _) in errors.items()})
     with (b / "comparison.csv").open("w", encoding="utf-8-sig", newline="") as out:
@@ -107,7 +126,7 @@ def main():
                          "cut_max_ms", "cut_game_max_ms", "cut_render_max_ms", "lod_sum_ms", "rebase_sum_ms"])
         for name in old:
             for run, stats in (("before", old), ("after", new)):
-                writer.writerow([name, run, *np.round(stats[name], 4)])
+                writer.writerow([name, run, *csv_values(stats[name])])
             print(name, *(f"{key} {old[name][i]:.2f}->{new[name][i]:.2f}"
                           for key, i in (("FPS", 1), ("cloud", 7), ("water", 9), ("cut", 11))))
 

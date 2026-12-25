@@ -46,6 +46,10 @@ private:
 	TMap<FIntVector, FCell> Cells;
 	/** Where the camera was last tick (planet-local), to tell arriving somewhere from flying past it. */
 	FVector LastLocal = FVector::ZeroVector;
+	TWeakObjectPtr<const UPerihelionBodyDefinition> LastDefinition;
+	double LastReach = 0.0;
+	double LastRadius = 0.0;
+	bool bCanReuseFootprint = false;
 	bool bHaveLast = false;
 	bool bSettled = false;
 	uint32 Pass = 0;

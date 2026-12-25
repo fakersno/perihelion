@@ -1,6 +1,7 @@
 """python Tools/planet_lab --help (run outside Unreal)."""
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
@@ -23,7 +24,18 @@ def write(path, value):
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def play_command(editor, root, label):
+def start_config(body, time_seconds=None):
+    """PlaceAtStart reads Game config. -PerihelionTime is for photo sessions."""
+    section = '[/Script/Perihelion.PerihelionSettings]'
+    option = f'-ini:Game:{section}:StartBody={body}'
+    if time_seconds is not None:
+        if not math.isfinite(time_seconds) or time_seconds < 0:
+            raise ValueError('Expected a finite, non-negative world time')
+        option += f',{section}:StartTimeSeconds={time_seconds:.6f}'
+    return option
+
+
+def play_command(editor, root, label, shore=None):
     """Load only the verified game map. Leave the editor session and defaults alone."""
     if not re.fullmatch(r"[a-z][a-z0-9_]{1,23}_[0-9a-f]{12}", label):
         raise ValueError("Use the key from a completed Lab build")
@@ -38,9 +50,14 @@ def play_command(editor, root, label):
         raise ValueError(f"Missing local UE map {level}")
     if not editor.is_file():
         raise ValueError(f"UE editor not found at {editor}")
-    return [str(editor.resolve()), str(PROJECT / "Perihelion.uproject"), level, "-game", "-windowed",
-            "-NoRayTracing", "-NoP4", "-nosplash", "-PerihelionWeather=fronts",
-            f"-ini:Game:[/Script/Perihelion.PerihelionSettings]:StartBody=lab_{recipe['id']}"]
+    command = [str(editor.resolve()), str(PROJECT / "Perihelion.uproject"), level, "-game", "-windowed",
+               "-NoRayTracing", "-NoP4", "-nosplash", "-PerihelionWeather=fronts"]
+    seconds = None
+    if shore is not None:
+        from planet_lab.coast import shore_start
+        direction, seconds = shore_start(folder / "terrain.ephf", shore)
+        command.append("-PerihelionStart=" + ",".join(f"{v:.9f}" for v in direction))
+    return [*command, start_config("lab_" + recipe["id"], seconds)]
 
 
 def draft(recipe, size, root):
@@ -72,6 +89,8 @@ def main():
     cmds.add_parser("schema", help="emit the AI authoring JSON schema")
     play = cmds.add_parser("play", help="launch an existing rocky Lab map with normal player controls")
     play.add_argument("key")
+    play.add_argument("--shore", nargs="?", const="day", choices=("day", "sunset", "night", "midnight"),
+                      help="start on the surveyed shore at the selected local time, with normal controls")
     play.add_argument("--out", type=Path, default=PROJECT / "Saved/PlanetLab")
     play.add_argument("--editor", type=Path, default=PROJECT.parents[1] / "Engine/Binaries/Win64/UnrealEditor.exe")
     play.add_argument("--dry-run", action="store_true", help="check the map and print the launch arguments")
@@ -90,9 +109,11 @@ def main():
         if action == "build":
             sub.add_argument("--editor", type=Path, default=PROJECT.parents[1] / "Engine/Binaries/Win64/UnrealEditor-Cmd.exe")
             sub.add_argument("--capture", action="store_true", help="render orbit, dusk and detail in game")
+            sub.add_argument("--coast", action="store_true",
+                             help="include orbit, dusk, detail and a shoreline transect from dry land to the seabed")
     args = parser.parse_args()
     if args.action == "play":
-        command = play_command(args.editor, args.out.resolve(), args.key)
+        command = play_command(args.editor, args.out.resolve(), args.key, args.shore)
         if args.dry_run:
             print(json.dumps(command))
         else:
@@ -120,13 +141,14 @@ def main():
             continue
         record = draft(recipe, args.size, args.out.resolve())
         if args.action == "build":
-            from planet_lab.capture import SHOTS, run_editor
+            from planet_lab.capture import check_exposure, run_editor
             folder = Path(record["folder"])
             level = map_path(record["key"])
-            run_editor(args.editor, folder, level, recipe, capture=args.capture)
+            shots = run_editor(args.editor, folder, level, recipe, capture=args.capture or args.coast, coast=args.coast)
             record["map"] = level
-            if args.capture:
-                record["shots"] = {k: str(folder / f"{k}.png") for k in SHOTS}
+            if shots:
+                record["shots"] = {k: str(folder / f"{k}.png") for k in shots}
+                record["exposure"] = check_exposure(folder, shots)
             write(folder / "build.json", record)
         print(json.dumps(record, allow_nan=False), flush=True)
 

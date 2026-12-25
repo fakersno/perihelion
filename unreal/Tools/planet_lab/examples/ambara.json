@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "id": "ambara",
+  "name": "赭金潮汐",
+  "brief": "氧化铁染红了剥蚀断崖，浅金色沉积物从沟壑冲入蓝绿色的内海。远处盐白的低平沙洲衬出层层岩壁，留一段开阔的浅水供涉水和潜游。",
+  "seed": 95087,
+  "radius_m": 6720,
+  "sea_fraction": 0.395,
+  "terrain": {
+    "frequency": 2.85,
+    "relief": 0.056,
+    "ridges": 0.48,
+    "terraces": 0.93,
+    "warp": 0.62,
+    "frost": 0.11,
+    "erosion": 0.95,
+    "fractures": 0.68
+  },
+  "landmarks": [
+    {
+      "kind": "escarpment",
+      "direction": [
+        1,
+        0.06,
+        0.12
+      ],
+      "radius_deg": 31,
+      "strength": 1.33,
+      "rotation_deg": 25,
+      "accent_width": 0.62
+    },
+    {
+      "kind": "lagoon",
+      "direction": [
+        0.93,
+        -0.33,
+        -0.34
+      ],
+      "radius_deg": 24,
+      "strength": 1.2,
+      "rotation_deg": 45
+    },
+    {
+      "kind": "rift",
+      "direction": [
+        0.52,
+        0.74,
+        0.09
+      ],
+      "radius_deg": 41,
+      "strength": 0.93,
+      "rotation_deg": 58
+    },
+    {
+      "kind": "mesa",
+      "direction": [
+        -0.93,
+        0.16,
+        0.54
+      ],
+      "radius_deg": 35,
+      "strength": 1.1,
+      "rotation_deg": 22
+    }
+  ],
+  "palette": {
+    "low": "#783f2e",
+    "high": "#b5744f",
+    "accent": "#c8aa7d",
+    "ice": "#efddc0",
+    "sea": "#10454c",
+    "sky": "#98bbcd"
+  },
+  "glow": 0,
+  "air": 0.58,
+  "clouds": 0.14,
+  "front_clouds": {
+    "extinction_per_m": 0.016,
+    "billow_m": 1450,
+    "wisp_m": 100,
+    "softness": 0.28,
+    "fill": 1.09,
+    "wander": 0.30,
+    "erosion": 0.83,
+    "orbital_fraction": 0.12,
+    "limb_fade": 1.0,
+    "limb_clearance_r": 0.055,
+    "twilight_ev": 13.5
+  },
+  "ecology": {
+    "biome": "lagoon",
+    "direction": [
+      0.93,
+      -0.33,
+      -0.34
+    ],
+    "turbidity": 0.24,
+    "waterline": "single_layer_water",
+    "bedrock": "#734532",
+    "moss": "#766843",
+    "reed": "#696040",
+    "shelf": "#70684c",
+    "substrate": "sand",
+    "shore_exposure": 0.23,
+    "swash": {
+      "fade_m": 0.17,
+      "plankton": 0,
+      "breakup": 0.24
+    },
+    "caustics": {
+      "tile_m": 7.5,
+      "contrast": 0.98,
+      "surface_chop": 0.63
+    },
+    "seagrass_gaps": 0.44
+  },
+  "vista": {
+    "range_m": 1630,
+    "elevation_m": 278,
+    "aim_m": 100,
+    "bearing_deg": 44,
+    "fov": 71
+  }
+}

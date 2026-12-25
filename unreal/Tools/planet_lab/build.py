@@ -10,7 +10,7 @@ import unreal as ue
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from planet_lab.recipe import key, linear, map_path, read, validate
+from planet_lab.recipe import cloud_layer, front_cloud_parameters, key, linear, map_path, read, validate
 
 shared = runpy.run_path(str(TOOLS / "build_slice.py"))
 assets, tools, edit = shared["ASSETS"], shared["TOOLS"], shared["EDIT"]
@@ -158,6 +158,7 @@ def land_parent(recipe):
     folder = ROOT + "/Lab/Shared"
     code = ROCK
     soil = "ecology" in recipe
+    substrate = recipe.get("ecology", {}).get("substrate")
     coast = soil or (recipe["sea_fraction"] and any(f["kind"] in ("lagoon", "escarpment") for f in recipe["landmarks"]))
     if "arch" in recipe or "habitat" in recipe or coast:
         from planet_lab.giant import NOISE
@@ -176,11 +177,28 @@ def land_parent(recipe):
                             "Texture3DSampleLevel(Cells,View.MaterialTextureBilinearWrapedSampler,p*.121+w*.063,0).r")
         code = code.replace("jets.noise3(p*.091+2.*beds)",
                             "Texture3DSampleLevel(Cells,View.MaterialTextureBilinearWrapedSampler,p*.031+float3(.6,.32,.18)*beds,0).r")
-        code = code.replace("return float4(c *", SOIL + "return float4(c *")
+        surface_code = SOIL
+        if substrate:
+            from planet_lab.lithology import HEADLAND, SOIL as scanned_soil
+            surface_code = scanned_soil
+            if "shore_exposure" in recipe["ecology"]:
+                surface_code = surface_code.replace("Rough = .77", HEADLAND + "Rough = .77")
+            code = code.replace("p*.121+w*.063", "p*.019+w*.004").replace("p*.031+", "p*.0063+")
+        code = code.replace("return float4(c *", surface_code + "return float4(c *")
+    if recipe["terrain"].get("erosion", 0):
+        # Flow is the existing, interpolated vertex green channel. Wet stone
+        # darkens inland. Fine sediment collects on low banks near sea level.
+        code = code.replace("return float4(c *", """
+float runoff = smoothstep(.08,.69, VC3.g) * (1.-FrostMask);
+float alluvium = runoff * (1.-smoothstep(1.,13.,abs(TerrainUV.x))) * (1.-smoothstep(.03,.16,VC3.r));
+c *= 1.-.18*runoff;
+c = lerp(c, .58*lerp(LowTint.rgb,OreTint.rgb,.5), .43*alluvium);
+return float4(c *""")
     if "ring" in recipe:
         from planet_lab.giant import ring_attenuation
         code = code.replace("return float4(c *", ring_attenuation(recipe) + "return float4(c *")
-    name = "M_Lithology_" + shared["stamp_of"]("v1", code)[:10]
+    stamp = shared["stamp_of"]("v2", code, substrate) if substrate else shared["stamp_of"]("v1", code)
+    name = "M_Lithology_" + stamp[:10]
     if assets.does_asset_exist(f"{folder}/{name}"):
         return load(f"{folder}/{name}")
     mat = create(folder, name, ue.Material, ue.MaterialFactoryNew())
@@ -201,9 +219,14 @@ def land_parent(recipe):
     if soil:
         mat.set_editor_property("tangent_space_normal", False)
         params["Cells"] = expr(ue.MaterialExpressionTextureObject, texture=load(ROOT + "/Textures/Clouds/T_CloudDetail"))
-        for param, scan in (("Outcrop", "basalt_far"), ("Scree", "field")):
+        fine_scan = "sand" if substrate == "sand" else "field"
+        for param, scan in (("Outcrop", "basalt_far"), ("Scree", fine_scan)):
             params[param] = expr(ue.MaterialExpressionTextureObject,
                                  texture=load(f"{ROOT}/Surfaces/{scan}/T_{scan}_D"))
+            if substrate:
+                params[param + "N"] = expr(ue.MaterialExpressionTextureObject,
+                                           texture=load(f"{ROOT}/Surfaces/{scan}/T_{scan}_N"),
+                                           sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_NORMAL)
         params["LocalNormal"] = expr(ue.MaterialExpressionTransform,
                                      transform_source_type=ue.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
                                      transform_type=ue.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
@@ -273,7 +296,7 @@ def instance(folder, name, parent, colors, scalars):
     return mi
 
 
-def ocean(body, folder, palette, radius, n):
+def ocean(body, folder, palette, radius, n, ecology):
     if not builder.build_ocean(body, folder, 0.) or not builder.build_depth_map(body, folder, min(2048, 4*n)):
         raise RuntimeError("Ocean mesh or depth map failed")
     depth = load(f"{folder}/T_{body.get_editor_property('body_id')}_Depth")
@@ -283,16 +306,28 @@ def ocean(body, folder, palette, radius, n):
     set_all(body, {"sea_grid_mesh": load(ROOT + "/Planets/SM_SeaGrid"), "tide_collection": collection})
     shared["configure_sea_bands"](body)
     shelf = tuple(.34*a + .07*b for a, b in zip(palette["accent"], palette["ice"]))
+    bed = palette["low"]
+    exposure = ecology.get("shore_exposure")
+    if exposure is not None:
+        # Match the wet sediment reflectance at the actual land/water seam.
+        # Raw inland pigment makes a bright red triangle at the wave edge.
+        bed = tuple((.74*a + .26*b)*.105*(1.-.22*exposure)
+                    for a, b in zip(palette["accent"], palette["ice"]))
+    swash = ecology.get("swash", {})
+    controls = {"ShelfDepth": min(24., radius * .004)}
+    if swash:
+        controls["BioGlow"] = swash["plankton"]
     for variant, prop in (("sea", "ocean_material"), ("near", "sea_grid_material"), ("far", "ocean_far_material")):
         parent = shared["make_ocean_material"](depth, variant, radius_m=radius, folder=folder,
-                                                waves=waves, collection=collection)
+                                                waves=waves, collection=collection, swash_fade_m=swash.get("fade_m"),
+                                                swash_breakup=swash.get("breakup", 0.))
         mat = instance(folder, "MI_" + variant, parent,
-                       {"Deep": tuple(.5*v for v in palette["sea"]), "Shelf": shelf, "Bed": palette["low"]},
-                       {"ShelfDepth": min(24., radius * .004)})
+                       {"Deep": tuple(.5*v for v in palette["sea"]), "Shelf": shelf, "Bed": bed},
+                       controls)
         body.set_editor_property(prop, mat)
 
 
-def build_body(recipe, field, n, peak, folder):
+def build_body(recipe, field, n, peak, folder, data):
     path = folder + "/DA_Planet"
     if assets.does_asset_exist(path):
         body = load(path)
@@ -315,26 +350,51 @@ def build_body(recipe, field, n, peak, folder):
         return body
     palette = {k: linear(v) for k, v in recipe["palette"].items()}
     air, clouds = recipe["air"], recipe["clouds"]
+    front = recipe.get("front_clouds", {})
+    front_weather = None
+    cloud_material = None
+    limb_fade = front.get("limb_fade", 0) > 0
+    from_cloud_top = "limb_clearance_r" in front
+    if "weather_seed" in front or front.get("twilight_ev", 0) or limb_fade:
+        cloud_material = shared["make_cloud_material"](lab_front=True, limb_fade=limb_fade,
+                                                      from_cloud_top=from_cloud_top)
+    elif clouds:
+        cloud_material = load(ROOT + "/Materials/M_Clouds")
+    if "weather_seed" in front:
+        if not ue.PerihelionCloudBuilder.build_weather_texture(folder, front["weather_seed"], True):
+            raise RuntimeError("Failed to bake local planetary weather")
+        front_weather = load(folder + "/T_CloudFront")
     land = instance(folder, "MI_Land", land_parent(recipe),
                     {"LowTint": palette["low"], "HighTint": palette["high"],
                      "FrostTint": palette["ice"], "OreTint": palette["accent"]},
                     {"GlowStrength": recipe["glow"]})
     terrain = ue.PerihelionTerrainSettings()
     sea = recipe["sea_fraction"] > 0
-    set_all(terrain, {"seed": recipe["seed"], "face_resolution": n, "render_chunks_per_face": n // 128,
-                      "collision_chunks_per_face": 0, "continents": sea})
+    settings = {"seed": recipe["seed"], "face_resolution": n, "render_chunks_per_face": n // 128,
+                "collision_chunks_per_face": 0, "continents": sea}
+    set_all(terrain, settings)
+    base_m, thickness_m = cloud_layer(recipe, peak)
+    front_parameters = front_cloud_parameters(recipe)
+    if from_cloud_top:
+        front_parameters["LimbTopR"] = 1. + (base_m + thickness_m) / radius
     set_all(body, {
         "terrain": terrain, "terrain_material": land, "micro_relief": 0.,
         "atmosphere_height_m": radius * .29 if air else 0.,
         "rayleigh_scattering": ue.LinearColor(*palette["sky"], 1), "rayleigh_scale": .045 * air,
         "mie_scale": .0007 * air, "mist_per_km": .14 * air,
-        "cloud_base_m": max(radius * .095, peak + 55), "cloud_thickness_m": radius * .023 if clouds else 0.,
-        "cloud_coverage": clouds, "cloud_material": load(ROOT + "/Materials/M_Clouds") if clouds else None,
+        "cloud_base_m": base_m, "cloud_thickness_m": thickness_m,
+        "cloud_coverage": clouds, "cloud_material": cloud_material, "front_weather": front_weather,
+        "front_cloud_parameters": front_parameters,
+        "front_longitude_deg": front.get("longitude_deg", 0.),
+        "twilight_extinction_ev": front.get("twilight_ev", 0.),
     })
-    if not builder.import_height_field(body, str(field), folder) or not builder.build_terrain(body, folder):
-        raise RuntimeError("Failed to import EPHF or build terrain")
+    from planet_lab.terrain_cache import bake
+    if not builder.import_height_field(body, str(field), folder) or field.read_bytes() != data:
+        raise RuntimeError("Failed to import EPHF or field changed during import")
+    if not bake(ue, body, folder, data, settings):
+        raise RuntimeError("Failed to build terrain")
     if sea:
-        ocean(body, folder, palette, radius, n)
+        ocean(body, folder, palette, radius, n, recipe.get("ecology", {}))
     if "ring" in recipe:
         from planet_lab.giant import build_ring
         body.set_editor_property("globe_lighting", True)
@@ -367,9 +427,26 @@ def underwater(body, recipe, folder):
         # Each ecology has its own attenuation. Keep the old map and other
         # planets' post-process defaults intact when building several at once.
         ecology = recipe.get("ecology")
+        caustics = ecology.get("caustics") if ecology else None
+        if caustics:
+            from planet_lab.caustics import NAME, PACKAGE, SIZE
+            path = PACKAGE + "/" + NAME
+            if assets.does_asset_exist(path):
+                waves = load(path)
+            else:
+                raw = Path(os.environ["PERIHELION_LAB_DIR"]) / (NAME + ".raw")
+                waves = ue.PerihelionCloudBuilder.import_wave_volume(PACKAGE, NAME, str(raw), SIZE, SIZE)
+                if not waves:
+                    raise RuntimeError("Failed to import refracted light volume")
+        else:
+            waves = load(ROOT + "/Textures/Water/T_Water_ChopAnim")
+        surface = None
+        if caustics and "surface_chop" in caustics:
+            surface = load(ROOT + "/Textures/Water/T_Water_ChopAnim")
         return shared["make_underwater_material"](
-            folder if ecology else ROOT + "/Lab/Shared", load(ROOT + "/Textures/Water/T_Water_ChopAnim"),
-            turbidity=ecology["turbidity"] if ecology else .42)
+            folder if ecology else ROOT + "/Lab/Shared", waves,
+            turbidity=ecology["turbidity"] if ecology else .42, caustics=caustics, surface=surface,
+            use_water_id=(ecology or {}).get("waterline") == "single_layer_water")
     return None
 
 
@@ -411,7 +488,7 @@ def main():
     level = map_path(root.name)
     folder = level.rsplit("/", 1)[0]
     if not assets.does_asset_exist(level):
-        scene(level, build_body(recipe, field, n, peak, folder), recipe)
+        scene(level, build_body(recipe, field, n, peak, folder, data), recipe)
     else:
         body = load(folder + "/DA_Planet")
         if "gas" not in recipe and not body.get_editor_property("terrain").get_editor_property("match_terrain_triangles"):

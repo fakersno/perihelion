@@ -103,15 +103,18 @@ private:
 	void UpdateSky();
 	void FitAtmosphere(const APerihelionBody* Body);
 	/** Lights the night at the eye; returns how far the eye is into night there, 0 (sun up) to 1. */
-	float UpdateNight(const class UPerihelionFrameSubsystem& Frames, const FVector& Eye, const FVector& ToStar);
-	/** Reads "key=value,key=value" into Tuning, over whatever is there. */
-	void ReadTuning(const FString& Spec);
+	float UpdateNight(const class UPerihelionFrameSubsystem& Frames, const FVector& Eye, const FVector& ToStar, float TwilightLux);
+	/** Keep cloud material parameters separate so a world can sit between the preset and explicit overrides. */
+	void ReadTuning(const FString& Spec, TMap<FName, float>& CloudScalars);
 	/** Puts the parts of Tuning that belong to the lights and the camera into effect. */
 	void ApplyTuning();
 
 	FName Weather = NAME_None;
 	/** What -PerihelionSky asked for: laid over every weather, so a render's own overrides survive a change of sky. */
 	FString CommandLineTuning;
+	TMap<FName, float> PresetCloudScalars;
+	TMap<FName, float> OverrideCloudScalars;
+	FQuat FrontToTexture = FQuat::Identity;
 
 	TWeakObjectPtr<const APerihelionBody> AtmosphereBody;
 	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> StarInstance;
@@ -122,7 +125,7 @@ private:
 	/** The night's own light where the eye is, lux (the neighbour world's and the sky's), as UpdateNight last set it. */
 	float ShineLuxNow = 0.f;
 	float FillLuxNow = 0.f;
-	float SkyStateSent = -1.f;
+	FLinearColor SkyStateSent = FLinearColor(-1.f, 0.f, 0.f, 0.f);
 	bool bUnderNow = false;
 	/** Where the eye was a frame ago, and how fast it has been going (cm/s, eased): motes are not drawn past a run. */
 	FVector EyeBefore = FVector::ZeroVector;
@@ -146,6 +149,9 @@ private:
 	float AirThinNow = -1.f;
 	/** How far into night the eye was at the last update (0 sun up, 1 full night): the mist is thinned by it. */
 	float NightNow = 0.f;
+	/** Temporary Lumen probe refresh after a jump into a local front's twilight. */
+	int32 TwilightGatherFrames = 0;
+	float PreviousGatherSpeed = 1.f;
 	double NightSaidAt = 0.0;
 	/** The neighbour whose own shadows are off while its light throws them (see UpdateNight). */
 	TWeakObjectPtr<APerihelionBody> ShineUnshadowed;

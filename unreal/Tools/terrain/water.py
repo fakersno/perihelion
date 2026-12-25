@@ -163,4 +163,5 @@ def main():
     write_animated(out / "water_chop_anim.raw", *animated(seed=11, peak=0.22, spread=2.0, against=0.25, shortest=0.09, rms_slope=0.25))
 
 
-main()
+if __name__ == "__main__":
+    main()

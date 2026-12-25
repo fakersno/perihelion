@@ -5,6 +5,7 @@ from pathlib import Path
 from planet_lab.recipe import read, validate, key, map_path
 
 MODES = {"orbit": "轨道", "dusk": "晨昏线", "detail": "地标近景", "study": "离线双半球"}
+COAST = {"dry": "步行视角", "wade": "浅滩", "dive": "水下"}
 STYLE = """
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:1750px;background:#080a0f;color:#f4f3ef;
@@ -28,7 +29,20 @@ p{color:#bfccd7;margin:.7rem 0 1.1rem;flex:1}
 footer{margin-top:1rem;gap:.9rem;letter-spacing:0}
 a{color:#8ad6c7;text-decoration:none}a:hover{text-decoration:underline}
 details{margin-top:.7rem;color:#aebac5;overflow-wrap:anywhere}summary{cursor:pointer}
+details code{display:block;padding:.35rem .5rem;user-select:all;background:#121a24;color:#cbe8e3;margin:.25rem 0}
 """
+
+
+def launch_options(root, label, shore):
+    """PowerShell examples for an already validated local map."""
+    cmd = f"python Tools/planet_lab play {label}"
+    if root.resolve() != Path(__file__).resolve().parents[2] / "Saved/PlanetLab":
+        cmd += " --out '" + str(root.resolve()).replace("'", "''") + "'"
+    info = f"<details><summary>自由探索 · 在 unreal 目录启动</summary>默认出生点<code>{escape(cmd)}</code>"
+    if shore:
+        for period, title in (("day", "白天"), ("sunset", "日落后"), ("night", "夜间"), ("midnight", "当地午夜")):
+            info += f"海岸 · {title}<code>{escape(cmd)} --shore {period}</code>"
+    return info + "</details>"
 
 
 def gallery(root: Path, labels):
@@ -44,19 +58,23 @@ def gallery(root: Path, labels):
     captured = all((root / k / "build.json").is_file() and "shots" in read(root / k / "build.json")
                    and all((root / k / (mode + ".png")).is_file() for mode in MODES)
                    for k, _, _ in folders)
-    modes = list(MODES) if captured else ["study"]
+    modes = MODES if captured else {"study": MODES["study"]}
+    if captured and all(COAST.keys() <= read(root / k / "build.json")["shots"].keys()
+                        and all((root / k / (shot + ".png")).is_file() for shot in COAST)
+                        for k, _, _ in folders):
+        modes = {**MODES, **COAST}
     css, buttons, cards = STYLE, [], []
     for mode in modes:
         css += f"body:has(#{mode}:checked) a.{mode}{{display:block}}\n"
         buttons.append(f'<label><input id="{mode}" type="radio" name="view" '
-                       f'{"checked" if mode == modes[0] else ""}>{MODES[mode]}</label>')
+                       f'{"checked" if mode == next(iter(modes)) else ""}>{modes[mode]}</label>')
     for label, design, record in folders:
         name, brief = escape(design["name"]), escape(design["brief"])
         views = ""
         for mode in modes:
             src = f"{label}/{mode}.png"
             views += (f'<a class="view {mode}" href="{src}"><img src="{src}" '
-                      f'alt="{name} · {MODES[mode]}"></a>')
+                      f'alt="{name} · {modes[mode]}"></a>')
         swatches = "".join(f'<i style="background:{v}" title="{k} {v}"></i>'
                            for k, v in design["palette"].items())
         if "gas" in design:
@@ -66,6 +84,15 @@ def gallery(root: Path, labels):
             low, high = map(float, record["metrics"]["height_m"])
             geology = f"海面 {sea:.1%}　高程 {low:.0f} ～ {high:.0f} m"
         info = f"<details><summary>UE 关卡路径</summary><code>{map_path(label)}</code></details>" if captured else ""
+        if captured:
+            build = read(root / label / "build.json")
+            if "gas" not in design and build.get("map") == map_path(label):
+                shore = "ring" not in design and bool(design.get("sea_fraction")) and COAST.keys() <= build["shots"].keys()
+                info += launch_options(root, label, shore)
+            exposure = build.get("exposure", {})
+            flagged = [modes[k] for k in modes if exposure.get(k, {}).get("warnings")]
+            if flagged:
+                info += '<p>需检查曝光或对比度　' + "、".join(flagged) + "</p>"
         cards.append(f"""<article>{views}
         <div class="meta"><h2>{name}</h2><div class="palette">{swatches}</div></div>
         <p>{brief}</p><code>{geology}</code>

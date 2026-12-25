@@ -29,6 +29,8 @@ public:
 	void UpdateGlobeLight(const FVector& ToStar);
 	/** Switch only the render surface. The frame, riders and collision always follow Root. */
 	void UpdateTerrainView(double DistanceCm, double TanHalfFov, bool bParkOnly = false);
+	/** Local physics follows every rider, independently of the camera and render LOD. */
+	void UpdateScatterCollision(float DeltaTime);
 
 	/** Points the tidal bulge: the direction to the tide-raising body, in this body's own space. */
 	void SetTide(const FVector& LocalDirection);
@@ -71,6 +73,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<class UStaticMeshComponent> OrbitalSurface;
 	/** Exact render components, excluding scatter and collision even when a mesh is shared. */
 	UPROPERTY(Transient) TArray<TObjectPtr<class UStaticMeshComponent>> SurfaceChunks;
+	UPROPERTY(Transient) TArray<TObjectPtr<class UInstancedStaticMeshComponent>> ScatterCollision;
+	int32 ActiveScatterBatches = 0;
+	double ScatterRadiusCm = 0.0;
 	UPROPERTY(Transient) TObjectPtr<class UStaticMeshComponent> GlobeSurface;
 
 	UPROPERTY(VisibleAnywhere, Category = "Perihelion")

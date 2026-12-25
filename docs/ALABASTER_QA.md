@@ -24,6 +24,32 @@ python Tests/planet_sweep.py before after
 将两次采样的 `-Sweep -NoReadback` 换成 `-Shuttle`，可在 Nacre 与 Alabaster 间连续往返十次。
 同一分析脚本还会核对每次切换的大气归属，检查是否在返回时短暂套用了第三颗星球的大气。
 
+## 五颗岩质星的回归
+
+在 `unreal/` 下运行。两版的 System 测试都使用 `StartBody=alabaster`，请核对本地
+`Config/DefaultGame.ini` 中的起始星球。Vesper 的起点由脚本单独设置。
+每次测试使用新目录。换版本前先跑完该版本的性能和定帧测试。
+
+```powershell
+.\Tests\planet_profile.ps1 base-time -Five
+.\Tests\planet_profile.ps1 base-views -Five -LockTime
+# 更新工程、编译模块并完成材质升级后再运行下列命令
+.\Tests\planet_profile.ps1 new-time -Five
+.\Tests\planet_profile.ps1 new-views -Five -LockTime
+python Tests/planet_sweep.py base-time new-time
+python Tests/planet_sweep.py base-views new-views
+```
+
+System 覆盖 Alabaster、Cinnabar、Hush 和 Mercury，途中经过 Nacre 再折返。Vesper 使用独立地图。
+两张地图均保留前景散布，使用阴天和 1348 × 1022 分辨率。`-Five` 关闭截图回读以测帧时间。
+`-Five -LockTime` 以固定模拟步长拍摄原图，供同机位对照。首半秒峰值取机位标记后 500 毫秒内
+开始的最长一帧。Alabaster 夜间和 Vesper 轨道沿用预热镜头，其余测点包含切镜或直接传送。
+未触发的 LOD 和参考系计时留空。
+
+按需生成地面碰撞的星球以实际角色和已注册的参考系乘员决定岩石碰撞的加载范围。
+远处岩石仍正常绘制。需要在无人星球上执行远距离物理查询时，启动游戏加
+`-PerihelionFullScatterCollision` 可保留全部岩石碰撞。
+
 ## 海岸与峡谷
 
 下图来自 UE 的 PerihelionCapture，左侧为第一阶段基线，右侧为更新后的实机画面。两轮使用同一张 Alabaster 地图、相同相机参数与起始时间、晴天、800 × 660、关闭硬件光追。水波和曝光会随帧变化。

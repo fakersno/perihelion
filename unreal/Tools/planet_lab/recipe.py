@@ -30,7 +30,7 @@ SCHEMA = obj(
         terraces=number(), warp=number(), frost=number(),
     ),
     landmarks=array(obj(
-        kind=dict(type="string", enum=["caldera", "rift", "crown", "vortex", "mesa", "lagoon", "escarpment"]),
+        kind=dict(type="string", enum=["caldera", "rift", "crown", "vortex", "mesa", "lagoon", "escarpment", "fjord"]),
         direction=array(number(-1, 1), 3, 3),
         radius_deg=number(5, 75), strength=number(0.1, 2), rotation_deg=number(-360, 360),
     ), 1, 12),
@@ -40,12 +40,17 @@ SCHEMA = obj(
 )
 SCHEMA["properties"]["landmarks"]["description"] = (
     "First landmark is the detail camera target. Unit direction, +Z north, +X faces the orbit camera, "
-    "sun at (0.796,0.605,0). Radius is angular. Rotate a rift to set its bearing.")
+    "sun at (0.796,0.605,0). Radius is angular. Rotate a rift to set its bearing. "
+    "A fjord opens east with zero rotation. Positive angles turn its mouth toward north.")
 SCHEMA["properties"]["landmarks"]["items"]["properties"]["accent_width"] = dict(
     number(.3, 2), default=1, description="Width of the mineral trace, independent of the landform.")
 SCHEMA["properties"]["terrain"]["description"] = (
     "Frequency controls continent count. Relief is a fraction of radius. Warp bends geology. "
     "Ridges, terraces and frost control mountains, strata and bright polar deposits.")
+SCHEMA["properties"]["terrain"]["properties"]["erosion"] = dict(
+    number(), default=0, description="Watershed incision, talus and alluvial deposits. Requires a sea outlet.")
+SCHEMA["properties"]["terrain"]["properties"]["fractures"] = dict(
+    number(), default=0, description="Exposed jointed bedrock above the shore. Best at 512 or 1024 samples per face.")
 SCHEMA["properties"]["palette"]["description"] = "sRGB hex. Accent traces the geology and shallow water."
 SCHEMA["properties"]["brief"]["description"] = "Visual intent and success criteria for the viewing agent."
 SCHEMA["properties"]["clouds"]["description"] = "Coverage. Requires air > 0. Zero disables clouds."
@@ -54,6 +59,41 @@ SCHEMA["properties"]["clouds"]["description"] = "Coverage. Requires air > 0. Zer
 # solid terrain or sea level. Sharing the same namespace would allow dead controls.
 ROCKY = SCHEMA
 COMMON = ROCKY["properties"]
+# Only named, bounded scalars can cross into the cloud material. In particular
+# a recipe cannot inject console commands, debugging switches or texture paths.
+_FRONT = {
+    "extinction_per_m": ("Density", .004, .065),
+    "billow_m": ("Billow", 320, 3000),
+    "wisp_m": ("Wisp", 35, 400),
+    "softness": ("Soft", .08, .45),
+    "fill": ("Fill", .65, 1.45),
+    "wander": ("Wander", 0, .5),
+    "erosion": ("Erode", 0, .93),
+    "orbital_fraction": ("FarThin", .02, .25),
+    "limb_fade": ("LimbFade", 0, 1),
+    "limb_clearance_r": ("LimbClearanceR", .035, .4),
+}
+COMMON["front_clouds"] = dict(
+    obj(**{k: number(lo, hi) for k, (_, lo, hi) in _FRONT.items()}),
+    required=["extinction_per_m", "billow_m"],
+    description="Local cloud material for fronts weather. Billow and wisp lengths in metres. "
+                "Erosion breaks up the edges. Orbital fraction thins the cloud seen from space. "
+                "Limb fade reduces detached bright arcs at the silhouette of small planets. "
+                "Omitted controls inherit the material or weather preset.")
+COMMON["front_clouds"]["properties"]["limb_clearance_r"]["description"] = (
+    "Optional distance above the actual cloud top over which detached clouds fade, in planet radii. "
+    "Requires a positive limb_fade. Omit for the original distant-orbit transition.")
+COMMON["front_clouds"]["properties"]["longitude_deg"] = dict(
+    number(-180, 180), default=0,
+    description="Shift the fronts east around the spin axis without changing climate bands or terrain.")
+COMMON["front_clouds"]["properties"]["weather_seed"] = dict(
+    number(0, 2147483647, "integer"),
+    description="Bake an independent 3D weather field with mid-latitude spiral storms. "
+                "Omit to keep the shared sky. Does not change the terrain seed.")
+COMMON["front_clouds"]["properties"]["twilight_ev"] = dict(
+    number(0, 16), default=0,
+    description="Maximum near-ground attenuation of direct cloud light in stops after sunset. "
+                "Only for worlds with a local cloud deck. Does not change daylight or orbital views.")
 COLOR = dict(type="string", pattern="^#[a-fA-F0-9]{6}$")
 DIRECTION = array(number(-1, 1), 3, 3)
 GAS = obj(**{k: COMMON[k] for k in ("version", "id", "name", "brief", "seed", "air")},
@@ -78,6 +118,27 @@ COMMON["habitat"]["description"] = (
 COMMON["ecology"] = obj(biome=dict(type="string", enum=["lagoon", "highland"]),
                         direction=DIRECTION, turbidity=number(.12, .6),
                         bedrock=COLOR, moss=COLOR, reed=COLOR, shelf=COLOR)
+COMMON["ecology"]["properties"]["substrate"] = dict(
+    type="string", enum=["gravel", "sand"],
+    description="Use scanned rock normals and a close, damp veneer of gravel or sand on low slopes.")
+COMMON["ecology"]["properties"]["shore_exposure"] = dict(
+    number(), description="Wave exposure, from sheltered eelgrass beds (0) to rocky surf (1).")
+COMMON["ecology"]["properties"]["waterline"] = dict(
+    type="string", enum=["depth", "single_layer_water"], default="depth",
+    description="Identify the water surface by depth or by the Single Layer Water shading model in the deferred renderer.")
+COMMON["ecology"]["properties"]["swash"] = dict(
+    obj(fade_m=number(.06, .35), plankton=number()),
+    description="Near-shore water. Fade the simulated film into real wet ground over this "
+                "water depth in metres. Plankton sets the strength of blue light in breaking surf.")
+COMMON["ecology"]["properties"]["swash"]["properties"]["breakup"] = dict(
+    number(), default=0, description="How much the receding foam separates into ribbons and patches.")
+COMMON["ecology"]["properties"]["caustics"] = dict(
+    obj(tile_m=number(3, 15), contrast=number()),
+    description="Moving sunlight on the seabed. Wave patch size in metres and contrast of the refracted light.")
+COMMON["ecology"]["properties"]["caustics"]["properties"]["surface_chop"] = dict(
+    number(), description="Enable the underwater view through a rippled Snell window. 0 is calm, 1 uses full wave slopes.")
+COMMON["ecology"]["properties"]["seagrass_gaps"] = dict(
+    number(), description="Open gaps in the native seagrass beds to expose sand and gravel. Custom seabed assets keep their own placement.")
 for role in ("shore_rocks", "scrub", "understory", "seabed"):
     COMMON["ecology"]["properties"][role] = array(dict(
         type="string", pattern=r"^/Game/(?:[A-Za-z0-9_]+/)+[A-Za-z0-9_]+$"), 1, 6)
@@ -124,6 +185,16 @@ def validate(recipe):
         return recipe
     if recipe["clouds"] and not recipe["air"]:
         raise ValueError("planet.clouds: clouds require air")
+    if "front_clouds" in recipe:
+        front = recipe["front_clouds"]
+        if not recipe["clouds"]:
+            raise ValueError("planet.front_clouds requires positive cloud coverage")
+        if front.get("wisp_m", 180) >= front["billow_m"]:
+            raise ValueError("planet.front_clouds.wisp_m must be shorter than billow_m")
+        if "limb_clearance_r" in front and not front.get("limb_fade", 0):
+            raise ValueError("planet.front_clouds.limb_clearance_r requires a positive limb_fade")
+    if recipe["terrain"].get("erosion", 0) and not recipe["sea_fraction"]:
+        raise ValueError("planet.terrain.erosion requires a sea outlet")
     if "ecology" in recipe and (not recipe["sea_fraction"] or "habitat" in recipe or "arch" in recipe):
         raise ValueError("planet.ecology requires a sea and its own scan-based placement pass")
     for k in ("habitat", "arch", "ecology"):
@@ -135,6 +206,17 @@ def validate(recipe):
         if math.hypot(*feature["direction"]) < 0.001:
             raise ValueError(f"planet.landmarks[{i}].direction: zero vector")
     return recipe
+
+
+def cloud_layer(recipe, peak_m):
+    """Bottom altitude and thickness in metres for a Lab rocky world's cloud deck."""
+    radius = recipe["radius_m"]
+    return max(radius * .095, peak_m + 55), radius * .023 if recipe["clouds"] else 0.
+
+
+def front_cloud_parameters(recipe):
+    front = recipe.get("front_clouds", {})
+    return {name: float(front[k]) for k, (name, _, _) in _FRONT.items() if k in front}
 
 
 def read(path):
@@ -154,6 +236,8 @@ def key(recipe, data):
     # A new asset namespace for each edit, resolution and terrain payload.
     canonical = json.dumps(recipe, sort_keys=True, allow_nan=False).encode()
     version = b"lab3" if "gas" in recipe else b"lab14" if "ecology" in recipe else b"lab9"
+    if "swash" in recipe.get("ecology", {}):
+        version = b"lab15"  # Wet film and surf use a different sky response.
     return recipe["id"] + "_" + hashlib.sha256(version + canonical + data).hexdigest()[:12]
 
 

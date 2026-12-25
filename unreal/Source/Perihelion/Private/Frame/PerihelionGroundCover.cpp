@@ -81,13 +81,23 @@ void UPerihelionGroundCoverComponent::TickComponent(float DeltaTime, ELevelTick 
 
 	const FTransform BodyPose = Body->GetActorTransform();
 	const FVector Local = BodyPose.InverseTransformPosition(Camera->GetCameraLocation());
+	const double Reach = (bFarTier ? D->GroundCoverFarRadiusM : D->GroundCoverRadiusM) * 100.0;
+	// Only a fully settled, unchanged footprint can skip enumeration. Retired
+	// cells must still age out and pending growth must continue at rest.
+	if (bCanReuseFootprint && bHaveLast && Local == LastLocal && Reach == LastReach
+		&& RadiusCm == LastRadius && D == LastDefinition.Get())
+	{
+		return;
+	}
+	LastReach = Reach;
+	LastRadius = RadiusCm;
+	LastDefinition = D;
 	double Altitude = Local.Size() - RadiusCm;
 	if (D->Terrain.bMatchTerrainTriangles && !Local.IsNearlyZero())
 	{
 		// A plateau can be higher than the entire near-cover draw radius.
 		Altitude -= FPerihelionTerrain::HeightM(D->Terrain, D->RadiusM, Local.GetSafeNormal()) * 100.;
 	}
-	const double Reach = (bFarTier ? D->GroundCoverFarRadiusM : D->GroundCoverRadiusM) * 100.0;
 	++Pass;
 	int32 Waiting = 0;
 	ON_SCOPE_EXIT
@@ -143,6 +153,7 @@ void UPerihelionGroundCoverComponent::TickComponent(float DeltaTime, ELevelTick 
 			}
 		}
 	}
+	bCanReuseFootprint = Waiting == 0;
 	for (auto It = Cells.CreateIterator(); It; ++It)
 	{
 		// Cells that were asked for but not grown yet (Seen == 0) are simply forgotten too.
@@ -150,6 +161,10 @@ void UPerihelionGroundCoverComponent::TickComponent(float DeltaTime, ELevelTick 
 		{
 			DropCell(It.Value());
 			It.RemoveCurrent();
+		}
+		else if (It.Value().Seen != Pass)
+		{
+			bCanReuseFootprint = false;
 		}
 	}
 }
@@ -268,7 +283,9 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
 			const double FU = Random.FRand() * (Lattice - 1), FV = Random.FRand() * (Lattice - 1);
-			const float Scale = Rule.ScaleMin * FMath::Pow(Rule.ScaleMax / FMath::Max(Rule.ScaleMin, 0.001f), FMath::Pow(Random.FRand(), Rule.ScalePower));
+			// Preserve the seed stream even for rejected samples. Defer the
+			// scale distribution's two powers until a placement survives.
+			const float ScaleSample = Random.FRand();
 			const float Yaw = Random.FRandRange(0.f, 360.f);
 			const float Chance = Random.FRand();
 			const FVector Tilt(Random.FRandRange(-1.f, 1.f), Random.FRandRange(-1.f, 1.f), 0.f);
@@ -306,6 +323,7 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 			}
 			const double ReliefCm = !bLift ? 0.0 : D.MicroRelief * 100.0 / FMath::Max(Upness, 0.6)
 				* FPerihelionTerrain::MicroReliefM(Position0 / 100.0, FPerihelionTerrain::Cover(D.Terrain, Dir), FPerihelionTerrain::Ice(D.Terrain, Dir), AltitudeM, Flow);
+			const float Scale = Rule.ScaleMin * FMath::Pow(Rule.ScaleMax / FMath::Max(Rule.ScaleMin, 0.001f), FMath::Pow(ScaleSample, Rule.ScalePower));
 			const FVector Foot = D.Terrain.bMatchTerrainTriangles ? FPerihelionTerrain::SurfacePointCm(D, Dir, false) : Position0;
 			const FVector Position = Foot + Dir * (ReliefCm - Rule.SinkCm - Rule.SinkFraction * MeshHeightCm * Scale);
 			// Plants grow up, leaning a little with the slope; stones lie on it, each tipped its own way.
@@ -365,6 +383,7 @@ void UPerihelionGroundCoverComponent::GrowCell(const FIntVector& Address, FCell&
 
 void UPerihelionGroundCoverComponent::Regrow()
 {
+	bCanReuseFootprint = false;
 	for (TPair<FIntVector, FCell>& Entry : Cells)
 	{
 		DropCell(Entry.Value);

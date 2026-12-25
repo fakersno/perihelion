@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Run,
     [string]$Editor = 'E:/UnrealEngine/Engine/Binaries/Win64/UnrealEditor.exe',
-    [string[]]$Maps = @('System','Vesper','SolarSystem')
+    [string[]]$Maps = @('System','Vesper','SolarSystem'),
+    [switch]$Lighting
 )
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path "$PSScriptRoot/../Perihelion.uproject").Path
@@ -37,6 +38,30 @@ $shots = @{
         'earth_term|180|earth|toward:sun:90|4500|earth|98|0,0|0'
     )
 }
+if ($Lighting) {
+    # Keep the normal cloud deck. A clear-sky nadir shot misses the whiteout in low flight.
+    $Maps = @('Alabaster')
+    $shots.Alabaster = @(
+        'line|0|alabaster|toward:aubade:104|810|aubade|95|-75,-28|0'
+        'line2|0|alabaster|toward:aubade:108|880|aubade|95|-70,-20|0'
+        'water|0|alabaster|toward:aubade:104|500|alabaster|90|0,0|0'
+        'glare|0|alabaster|toward:aubade:119|690|aubade|100|45,0|0'
+        'low|0|alabaster|toward:aubade:112|280|aubade|100|55,0|0'
+        'dark|0|alabaster|toward:aubade:123|690|aubade|100|70,0|0'
+        'dusk|0|alabaster|toward:aubade:112|280|aubade|100|0,0|0'
+        'noon|0|alabaster|toward:aubade:38|680|alabaster|90|0,0|0'
+        'night|0|alabaster|toward:aubade:165|240|alabaster|90|0,0|0'
+        'orbit|0|alabaster|toward:aubade:90|4900|alabaster|86|0,0|0'
+        # Heights are above the seabed. The last view skims the water.
+        'approach|0|alabaster|toward:aubade:104|225|aubade|100|35,0|0'
+        'descent|0|alabaster|toward:aubade:104|185|aubade|100|35,0|0'
+        'skim|0|alabaster|toward:aubade:104|150|aubade|100|35,0|0'
+        # Same sea-level horizon from midnight through sunrise. The seabed is at -134 m.
+        foreach ($second in 360,390,450,540,600,690,780) {
+            "n$second|$second|alabaster|-0.987649,-0.057058,-0.145924|140|at:-0.98354,-0.050544,-0.173478,133|102|0,0|0"
+        }
+    )
+}
 foreach ($map in $Maps) {
     if (!$shots.ContainsKey($map)) { throw "Unknown map $map" }
     $dir = (New-Item -ItemType Directory -Path "$PSScriptRoot/../Saved/PlanetQA/$Run/$map").FullName
@@ -47,7 +72,7 @@ foreach ($map in $Maps) {
         "-PerihelionPhotoList=`"$dir/list.txt`"", "-PerihelionShotDir=`"$dir`"",
         '-PerihelionShotDelay=3', '-PerihelionShotSettle=2', "-Abslog=`"$dir/game.log`""
     )
-    if ($map -eq 'Alabaster') { $arguments += '-PerihelionWeather=clear' }
+    if ($map -eq 'Alabaster' -and !$Lighting) { $arguments += '-PerihelionWeather=clear' }
     $proc = Start-Process $Editor -WindowStyle Hidden -ArgumentList $arguments -PassThru
     $proc.WaitForExit()
     if ($proc.ExitCode -ne 0 -or !(Select-String -Path "$dir/game.log" -SimpleMatch 'list finished') -or

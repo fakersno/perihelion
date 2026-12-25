@@ -7,15 +7,23 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from PIL import Image, ImageStat
+from PIL import Image
 
-from planet_coast import coast
+if __package__:
+    from .planet_coast import coast, survey
+    from .planet_twilight import horizon_bands
+else:
+    from planet_coast import coast, survey
+    from planet_twilight import horizon_bands
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT/'Tools'))
 from planet_lab.recipe import key, read, map_path, validate
+from planet_lab.__main__ import start_config
 
 WALK = 'none:1,w:1,w+shift:1,fly+space:2,fly+w:1,fly:0.6'
+RECORD_FROM = .7
+RECORD_INTERVAL = .65
 SWIM = 'none:1,w:6,w+lookd:2,ctrl+w+lookd:1.6,space+looku:2,looku:1.6,fly+space:2,fly+s:1.85,fly:0.4,none:6'
 SAMPLE = re.compile(
     r'Perihelion drive: ([\d.]+) s \[(.*?)\] along ([\d.]+) m/s, rising [-\d.]+ m/s, '
@@ -53,16 +61,32 @@ def check(log, name, shore, realtime=False):
     if realtime:
         report_fps(log, text, data)
     elif shore:
-        # Inspect the daylight dive, not just movement state. A second exposure
-        # multiplication can produce a black frame despite a successful swim.
-        images = sorted(log.parent.glob("f_*.png"))
-        if len(images) < 32:
+        # A successful swim can still have a black frame, or a flash upon
+        # surfacing. Keep the complete exposure trace for day/night comparisons.
+        count = re.search(r'Perihelion record: (\d+) frames', text)
+        if not count or int(count[1]) < 32:
             raise RuntimeError("Incomplete first-person capture")
-        for frame in images[14:18]:
-            with Image.open(frame) as image:
-                lum = ImageStat.Stat(image.convert("L")).mean[0]
-                if not 8 < lum < 246:
-                    raise RuntimeError(f"Underwater exposure outside range {lum:.1f} in {frame}")
+        samples = [(float(row[0]), int(row[-2])) for row in data]
+        stats = []
+        for i in range(int(count[1])):
+            t = round(RECORD_FROM + RECORD_INTERVAL * i, 2)
+            under = min(samples, key=lambda s: abs(s[0] - t))[1]
+            with Image.open(log.parent / f"f_{i:05d}.png") as image:
+                luma = image.convert("L")
+                hist = luma.histogram()
+            pixels = sum(hist)
+            stats.append(dict(frame=i, t=t, under=under,
+                              mean=sum(y * n for y, n in enumerate(hist)) / pixels,
+                              black=sum(hist[:4]) / pixels, white=sum(hist[252:]) / pixels))
+            # Only the first part of SWIM looks straight ahead. Later we
+            # deliberately tilt toward rocks and vegetation on the bottom.
+            if under and t < 7:
+                stats[-1]["horizon"] = horizon_bands(luma)
+        (log.parent / "motion.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+        for sample in stats[14:18]:
+            if not 8 < sample["mean"] < 246:
+                raise RuntimeError(f"Underwater exposure outside range {sample['mean']:.1f} "
+                                   f"in frame {sample['frame']} of {log}")
 
 
 def report_fps(log, text, data):
@@ -93,28 +117,36 @@ def report_fps(log, text, data):
     (log.parent / 'fps.json').write_text(json.dumps(totals, indent=2), encoding='utf-8')
 
 
-def drive(folder, run, editor, shore, realtime=False, start=None):
+def drive(folder, run, editor, shore, realtime=False, start=None, time_seconds=None):
     recipe = validate(read(folder/'recipe.json'))
     name = 'lab_' + recipe['id']
     level = map_path(folder.name)
-    if ('gas' in recipe or read(folder/'build.json')['map'] != level or
+    build = read(folder/'build.json')
+    if ('gas' in recipe or build['map'] != level or
             key(recipe, (folder/'terrain.ephf').read_bytes()) != folder.name):
         raise ValueError('Expected a built rocky planet')
+    start_settings = start_config(name, time_seconds)
     target = run / recipe['id'] / ('shore' if shore else 'fixed' if start else 'spawn')
     target.mkdir(parents=True, exist_ok=False)
     log = target / 'game.log'
     args = [str(editor), str(PROJECT/'Perihelion.uproject'), level, '-game', '-RenderOffscreen',
             '-NoRayTracing', '-NoSound', '-nosplash', '-unattended', '-NoP4', '-windowed', '-ForceRes',
             '-ResX=1440', '-ResY=1080', '-PerihelionWeather=fronts',
-            f'-ini:Game:[/Script/Perihelion.PerihelionSettings]:StartBody={name}',
+            start_settings,
             f'-Abslog={log.as_posix()}', f'-PerihelionRecord={target.as_posix()}',
             f'-PerihelionDrive={SWIM if shore else WALK}']
     # Recording also enables quit-on-completion. Delay the first screenshot
     # beyond the route for timing runs so no readback stalls enter the sample.
     args.extend(['-PerihelionRecordFrom=999'] if realtime else
-                ['-Deterministic', '-FPS=30', '-PerihelionRecordFrom=0.7', '-PerihelionRecordInterval=0.65'])
+                ['-Deterministic', '-FPS=30', f'-PerihelionRecordFrom={RECORD_FROM}',
+                 f'-PerihelionRecordInterval={RECORD_INTERVAL}'])
     if shore or start:
-        direction = coast(folder/'terrain.ephf') if shore else start
+        if shore and 'dive' in build.get('shots', {}):
+            # Recompute the vetted route rather than trusting an editable shot list.
+            dry = survey(folder/'terrain.ephf').splitlines()[0]
+            direction = tuple(map(float, dry.split('|')[3].split(',')))
+        else:
+            direction = coast(folder/'terrain.ephf') if shore else start
         if not all(math.isfinite(x) for x in direction) or math.hypot(*direction) < .001:
             raise ValueError('Invalid start direction')
         args.append('-PerihelionStart=' + ','.join(f'{a:.9f}' for a in direction))
@@ -131,7 +163,8 @@ if __name__ == '__main__':
     location.add_argument('--shore', action='store_true')
     location.add_argument('--start', type=float, nargs=3, help='replay an earlier landing direction')
     parser.add_argument('--realtime', action='store_true', help='measure elapsed-time FPS without screenshots')
+    parser.add_argument('--time', type=float, help='initial world time in seconds, e.g. from a twilight camera list')
     parser.add_argument('--editor', type=Path, default=PROJECT.parents[1]/'Engine/Binaries/Win64/UnrealEditor-Cmd.exe')
     args = parser.parse_args()
     for source in args.sources:
-        drive(source.resolve(), args.run.resolve(), args.editor, args.shore, args.realtime, args.start)
+        drive(source.resolve(), args.run.resolve(), args.editor, args.shore, args.realtime, args.start, args.time)

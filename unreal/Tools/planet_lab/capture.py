@@ -14,7 +14,40 @@ SIZE = (1440, 1080)
 SHOTS = ("orbit", "dusk", "detail")
 
 
-def _photos(recipe):
+def check_exposure(folder, shots):
+    """Flag blank or clipped captures for review. Space outside the orb is intentionally dark."""
+    from PIL import Image
+    import numpy as np
+
+    measurements = {}
+    for name in shots:
+        with Image.open(folder / (name + ".png")) as image:
+            y = np.asarray(image.convert("L"))
+        if name in ("orbit", "dusk"):
+            h, w = y.shape
+            y = y[h//4:3*h//4, w//4:3*w//4]
+        low, high = np.percentile(y, [5, 95])
+        # A smooth underwater gradient can span many levels yet reveal no
+        # terrain. Look for local structure at about one percent of screen height.
+        step = max(1, y.shape[0] // 90)
+        samples = y.astype(np.int16)
+        local = np.maximum(abs(samples[step:, :-step] - samples[:-step, :-step]),
+                           abs(samples[:-step, step:] - samples[:-step, :-step]))
+        contrast = float(np.percentile(local, 98))
+        white = float(np.mean(y >= 252))
+        flags = []
+        if high < 8:
+            flags.append("too_dark")
+        if high - low < 6 or contrast < 4:
+            flags.append("low_contrast")
+        if white > .12:
+            flags.append("clipped_highlights")
+        measurements[name] = dict(p05=float(low), p95=float(high), local_contrast=contrast,
+                                  white_fraction=round(white, 5), warnings=flags)
+    return measurements
+
+
+def _photos(recipe, *, terrain=None):
     # The capture subsystem accepts console commands in an optional trailing
     # field. Never splice free-form AI text into this protocol.
     if not re.fullmatch(r"[a-zA-Z0-9_]+", recipe["id"]):
@@ -65,6 +98,9 @@ def _photos(recipe):
         eye = tuple(a*math.cos(arc) - math.sin(arc)*(e*math.sin(az)+n*math.cos(az))
                     for a, e, n in zip((x, y, z), east, north))
         elevation, aim, fov = v["elevation_m"], v["aim_m"], v["fov"]
+    if terrain is not None:
+        from planet_lab.coast import safe_detail
+        elevation, aim = safe_detail(terrain, radius, eye, (x, y, z), elevation, aim)
     direction = ",".join(f"{v:.8f}" for v in eye)
     target = f"at:{x:.8f},{y:.8f},{z:.8f},{aim:.3f}"
     orbit, distance = "1,0,0.20", 3.55
@@ -106,14 +142,30 @@ def _launch(editor, folder, level, args, log, marker):
         raise RuntimeError(f"Unreal failed ({result.returncode}). Expected {marker}. {problem} See {log}")
 
 
-def run_editor(editor: Path, folder: Path, game_map: str, recipe: dict, *, capture=True):
+def photo_plan(recipe, folder, coast=False):
+    """The image and performance runs must visit the same terrain-relative poses."""
+    if not coast:
+        return _photos(recipe), SHOTS
+    if not recipe.get("sea_fraction"):
+        raise ValueError("Coastal views require a rocky planet with a sea.")
+    from planet_lab.coast import read_field, shore_photos, SHOTS as coastal_shots
+    design, terrain = read_field(folder / "terrain.ephf")
+    if design != recipe:
+        raise ValueError("Coastal captures require the terrain's own recipe.")
+    return _photos(recipe, terrain=terrain) + shore_photos(recipe, terrain), SHOTS + coastal_shots
+
+
+def run_editor(editor: Path, folder: Path, game_map: str, recipe: dict, *, capture=True, coast=False):
     """Run in a dedicated recipe output folder. Preserve prior runs on re-render."""
     if not re.fullmatch(r"/Game/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+", game_map):
         raise ValueError("Invalid UE map package path")
     editor, folder = editor.resolve(strict=True), folder.resolve()
-    photos = _photos(recipe) if capture else None
+    photos, shots = photo_plan(recipe, folder, coast) if capture else (None, SHOTS)
     folder.mkdir(parents=True, exist_ok=True)
-    outputs = ["build.json", "build.log", "game.log", "shots.txt", *(f"{shot}.png" for shot in SHOTS)]
+    outputs = ["build.json", "build.log", "game.log", "shots.txt", *(f"{shot}.png" for shot in shots)]
+    if recipe.get("ecology", {}).get("caustics"):
+        from planet_lab import caustics
+        outputs.append(caustics.NAME + ".raw")
     paths = [folder / name for name in outputs]
     for path in paths:
         if path.is_symlink() or (path.exists() and not path.is_file()):
@@ -123,6 +175,8 @@ def run_editor(editor: Path, folder: Path, game_map: str, recipe: dict, *, captu
         backup = Path(tempfile.mkdtemp(prefix="previous-", dir=folder))
         for path in prior:
             path.rename(backup / path.name)
+    if recipe.get("ecology", {}).get("caustics"):
+        caustics.prepare(PROJECT.parent, folder)
     _launch(editor, folder, "/Engine/Maps/Entry",
             ["-NullRHI", f"-ExecutePythonScript={(HERE / 'build.py').as_posix()}"],
             folder / "build.log", f"[planet-lab] built {game_map}")
@@ -136,11 +190,12 @@ def run_editor(editor: Path, folder: Path, game_map: str, recipe: dict, *, captu
         f"-ResX={SIZE[0]}", f"-ResY={SIZE[1]}", "-Deterministic", "-FPS=24",
         f"-PerihelionPhotoList={shot_list.as_posix()}", f"-PerihelionShotDir={folder.as_posix()}",
         "-PerihelionShotDelay=5", "-PerihelionShotSettle=3.5", "-PerihelionWeather=fronts",
-    ], folder / "game.log", f"PerihelionShot: list finished ({len(SHOTS)} shots)")
-    for name in SHOTS:
+    ], folder / "game.log", f"PerihelionShot: list finished ({len(shots)} shots)")
+    for name in shots:
         path = folder / f"{name}.png"
         with path.open("rb") as stream:
             header = stream.read(24)
             if (header[:8] != b"\x89PNG\r\n\x1a\n" or header[16:24] != struct.pack(">II", *SIZE)
                     or not stream.read().endswith(b"IEND\xaeB`\x82")):
                 raise RuntimeError(f"Incomplete or incorrectly sized UE screenshot: {path}")
+    return shots

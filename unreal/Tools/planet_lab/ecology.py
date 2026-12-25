@@ -7,6 +7,7 @@ from planet_lab.recipe import linear
 def populate(body, folder, recipe, shared, instance):
     e = recipe["ecology"]
     coast = e["biome"] == "lagoon"
+    exposure = e.get("shore_exposure")
     assets = shared["ASSETS"]
     scatter = shared["scatter_rule"]
     sized = shared["sized_rules"]
@@ -79,6 +80,18 @@ def populate(body, folder, recipe, shared, instance):
                 max_slope_deg=32., scale_min=.92, scale_max=2.4, sink_cm=5., align_to_ground=.28,
                 patch_frequency=89., patch_coverage=.54, cull_distance_m=390., collision=False),
     ]
+    if exposure is not None:
+        # The scanned cliff has a cut back. Bury it against a steep wall
+        # instead of exposing the rear as an isolated rectangular sea stack.
+        rules[0] = scatter(cliffs, .11, material=crag, min_altitude_m=25., max_altitude_m=670.,
+                           min_slope_deg=26., max_slope_deg=61., scale_min=.39, scale_max=.91,
+                           sink_fraction=.59, upright_min=.93, upright_max=1.33, random_tilt_deg=10.,
+                           align_to_ground=.42, patch_frequency=25., patch_coverage=.64, collision=True)
+        rules[1] = scatter(boulders, .54 + .29*exposure, material=crag,
+                           min_altitude_m=-8., max_altitude_m=6., min_slope_deg=7., max_slope_deg=43.,
+                           scale_min=1.47, scale_max=4.8 + 2.6*exposure, sink_fraction=.42,
+                           upright_min=.92, upright_max=1.31, random_tilt_deg=19.,
+                           patch_frequency=59., patch_coverage=.59, collision=True)
     if not ue.PerihelionPlanetBuilder.build_scatter(body, rules):
         raise RuntimeError("No viable outcrop sites")
     # The rolling patch reuses the System grass assets, independent of the
@@ -111,8 +124,12 @@ def populate(body, folder, recipe, shared, instance):
                     altitude_min_m=1.5, altitude_max_m=240., max_slope_deg=34., patch_frequency=380.,
                     patch_coverage=.63, random_tilt_deg=9., cast_shadow=False)
     bottom = library("seabed", lambda: [tall])
-    ground += sized(bottom, .47, .31, 1.25, altitude_min_m=-19., altitude_max_m=-1.8, max_slope_deg=34.,
-                    patch_frequency=482., patch_coverage=.71, sink_fraction=.08, cast_shadow=False,
+    # The taller clumps form sheltered stands. Leave smaller, irregular
+    # clearings in the short layer so refracted light can reach bare sand.
+    gaps = 0. if "seabed" in e else e.get("seagrass_gaps", 0.)
+    ground += sized(bottom, .47, .31, 1.25-.19*gaps, altitude_min_m=-19., altitude_max_m=-1.8, max_slope_deg=34.,
+                    patch_frequency=482.+gaps*(radius/6.-482.), patch_coverage=.71-.18*gaps,
+                    sink_fraction=.08+.10*gaps, cast_shadow=False,
                     **({} if "seabed" in e else {"material": eelgrass}))
     # Connect the grass to the baked outcrops with a sparse second tier.
     # A fixed radius bounds the cost even on much larger worlds.
@@ -124,6 +141,25 @@ def populate(body, folder, recipe, shared, instance):
                     altitude_min_m=-10., altitude_max_m=490., max_slope_deg=46.,
                     sink_fraction=.42, align_to_ground=.81, random_tilt_deg=16.,
                     patch_frequency=165., patch_coverage=.58, cast_shadow=False)
+    if exposure is not None:
+        # Two scales of submerged growth, restricted to the same rolling
+        # patch as the original gravel. Never override an imported reef.
+        if "seabed" not in e:
+            short = eelgrass
+            if gaps:
+                short = instance(folder, "MI_ShortEelgrass", blade,
+                                 {"Root": (.011,.015,.008),
+                                  "Tip": tuple(c*(1.-gaps*a) for c,a in zip(linear(e["shelf"]), (.28,.25,.40))),
+                                  "DryTip": (.063,.060,.024)}, {"DryBias": .03})
+            ground += shared["cover_rules"](meadow, 2.3 - 1.5*exposure, material=short,
+                        scale_min=.62-.16*gaps, scale_max=1.61-.31*gaps, altitude_min_m=-13., altitude_max_m=-.78,
+                        max_slope_deg=24., patch_frequency=radius/(5.2-2.6*gaps),
+                        patch_coverage=.72-.1*exposure-.14*gaps, cast_shadow=False,
+                        **({"sink_fraction": .14*gaps, "align_to_ground": .78} if gaps else {}))
+        ground += sized(gravel[2:4], .18+.14*exposure, .15, .95, material=crag,
+                        altitude_min_m=-15., altitude_max_m=2.9, sink_fraction=.32, align_to_ground=.87,
+                        max_slope_deg=37., patch_frequency=radius/3.7, patch_coverage=.61,
+                        random_tilt_deg=13., cast_shadow=False)
     body.set_editor_property("ground_cover", ground)
     body.set_editor_property("ground_cover_radius_m", 38.)
     body.set_editor_property("ground_cover_far_radius_m", 160.)

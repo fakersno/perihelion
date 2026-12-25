@@ -17,11 +17,11 @@ COUNTERS = ("GameThreadTime", "RenderThreadTime", "GPUTime", "GPUSceneInstanceCo
             "Exclusive/RenderThread/PrepareDistanceFieldScene")
 
 
-def check_run(folder, legacy):
+def check_run(folder, legacy, start_body="alabaster"):
     log = (folder / "game.log").read_text(encoding="utf-8", errors="replace")
     refs = re.findall(r"Perihelion frame: reference is now (.+)", log)
-    if not refs or refs[0] != "alabaster" or refs[-1] != "alabaster":
-        raise ValueError(f"Missing return to Alabaster in {folder}")
+    if not refs or refs[0] != start_body or refs[-1] != start_body:
+        raise ValueError(f"Expected start and finish on {start_body} in {folder}")
     if legacy != ("-PerihelionFullTerrain" in log):
         raise ValueError(f"Wrong render path for {folder}")
     shots = {}
@@ -44,9 +44,9 @@ def check_run(folder, legacy):
     return refs, shots
 
 
-def compare_views(before, after, legacy=True):
-    refs, original = check_run(before, legacy)
-    new_refs, optimized = check_run(after, False)
+def compare_views(before, after, legacy=True, start_body="alabaster"):
+    refs, original = check_run(before, legacy, start_body)
+    new_refs, optimized = check_run(after, False, start_body)
     if refs != new_refs:
         raise ValueError(f"Reference mismatch: {refs} vs {new_refs}")
     errors = {}
@@ -68,11 +68,13 @@ def compare_views(before, after, legacy=True):
 def report(before, after, old, new, errors, sweep=False, locked=False):
     base = escape(Path(os.path.relpath(before, after)).as_posix())
     with (after / "index.html").open("w", encoding="utf-8") as out:
-        out.write("""<!doctype html><meta charset="utf-8"><title>System · 实机回归</title>
+        scene = "Vesper" if "vesper" in old else "System"
+        out.write(f'<!doctype html><meta charset="utf-8"><title>{scene} · 实机回归</title>')
+        out.write("""
 <style>body{background:#10151c;color:#e1ebf4;font:16px system-ui;margin:4%}
 table{border-collapse:collapse}td,th{padding:.6em 1em;text-align:left;border-bottom:1px solid #415165}
 img{width:49.6%}a{color:#89e0ee}h2{margin-top:2em}</style>
-<h1>System · 1348 × 1022</h1><p>UE -game 离屏渲染，关闭硬件光追。左侧为优化前，右侧为优化后。
+<h1>""" + scene + """ · 1348 × 1022</h1><p>UE -game 离屏渲染，关闭硬件光追。左侧为优化前，右侧为优化后。
 帧时间单位为毫秒。</p>""")
         if locked:
             out.write("<p>固定随机种子和 1/24 秒模拟步长。取切入后第 27–78 帧，统计实际渲染吞吐与耗时。</p>")

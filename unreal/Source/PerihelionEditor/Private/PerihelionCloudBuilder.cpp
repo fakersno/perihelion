@@ -10,6 +10,9 @@
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 namespace
 {
@@ -233,12 +236,38 @@ namespace
 			const float Bearing = FMath::Atan2(FVector3f::DotProduct(Dir, Storm.North), FVector3f::DotProduct(Dir, Storm.East));
 			const float Spiral = FMath::Cos(2.f * Bearing * Storm.Hand - 6.0f * FMath::Loge(T + 0.07f) + Storm.Phase);
 			const float Arm = FMath::Pow(0.5f + 0.5f * Spiral, 1.6f);
-			const float Envelope = FMath::SmoothStep(1.35f, 0.3f, T) * FMath::SmoothStep(0.035f, 0.13f, T);
-			Cyclones += Envelope * (0.25f + 0.75f * Arm) * 1.0f - Envelope * 0.25f;
+			// FMath::SmoothStep returns zero below its first argument. Reversed
+			// limits would suppress every arm inside the storm.
+			const float Envelope = (1.f - FMath::SmoothStep(0.3f, 1.35f, T)) * FMath::SmoothStep(0.035f, 0.13f, T);
+			Cyclones += Envelope * 0.75f * Arm;
 		}
 		return 0.6f * Fronts + Belts + Cyclones;
 	}
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPerihelionCycloneTest, "Perihelion.Weather.CycloneEnvelope",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPerihelionCycloneTest::RunTest(const FString& Parameters)
+{
+	// Put a crest due east at 30% of the radius, and compare against the
+	// same background weather without the storm. No textures are saved.
+	constexpr float Radius = 0.4f;
+	const TArray<FStorm> Storms = {{FVector3f::ForwardVector, FVector3f::RightVector, FVector3f::UpVector,
+		Radius, 1.f, 6.f * FMath::Loge(0.37f)}};
+	const auto AddedCloud = [&Storms](const float Angle)
+	{
+		const FVector3f Dir(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+		return Weather(Dir, Storms, 28u) - Weather(Dir, {}, 28u);
+	};
+	TestTrue(TEXT("Eye stays clear"), FMath::IsNearlyZero(AddedCloud(0.f)));
+	TestTrue(TEXT("Spiral arm has a visible crest"), AddedCloud(Radius * 0.3f) > 0.74f);
+	TestTrue(TEXT("Envelope fades before the edge"), AddedCloud(Radius * 1.34f) < 0.001f);
+	TestTrue(TEXT("No change outside the storm"), FMath::IsNearlyZero(AddedCloud(Radius * 1.5f)));
+	return true;
+}
+#endif
 
 bool UPerihelionCloudBuilder::BuildCloudTextures(const FString& Folder, const int32 Seed)
 {
@@ -293,10 +322,22 @@ bool UPerihelionCloudBuilder::BuildCloudTextures(const FString& Folder, const in
 		}
 	}
 
-	// ---- Weather, by direction from the planet's centre.
+	// Reproduce the original shared map, whose storms all had zero weight.
+	if (!BuildWeatherTexture(Folder, Seed, false))
+	{
+		return false;
+	}
+	UE_LOG(LogTemp, Display, TEXT("Perihelion cloud builder: weather, shape and detail textures written to %s"), *Folder);
+	return true;
+}
+
+bool UPerihelionCloudBuilder::BuildWeatherTexture(const FString& Folder, const int32 Seed, const bool bCyclones)
+{
+	const uint32 S = static_cast<uint32>(Seed);
+	TArray<FStorm> Storms;
+	if (bCyclones)
 	{
 		FRandomStream Random(Seed);
-		TArray<FStorm> Storms;
 		for (int32 Index = 0; Index < 5; ++Index)
 		{
 			const float Hemisphere = (Index % 2 == 0) ? 1.f : -1.f;
@@ -312,6 +353,9 @@ bool UPerihelionCloudBuilder::BuildCloudTextures(const FString& Folder, const in
 			Storm.Phase = Random.FRandRange(0.f, 2.f * PI);
 			Storms.Add(Storm);
 		}
+	}
+	// Weather is looked up by direction from the planet's centre.
+	{
 		const int32 N = 128;
 		TArray<float> Values;
 		Values.SetNumUninitialized(N * N * N);
@@ -345,13 +389,8 @@ bool UPerihelionCloudBuilder::BuildCloudTextures(const FString& Folder, const in
 			}
 		}
 		Shell.Sort();
-		if (!SaveVolume(Folder, TEXT("T_CloudWeather"), N, Equalise(Values, Shell), false))
-		{
-			return false;
-		}
+		return SaveVolume(Folder, bCyclones ? TEXT("T_CloudFront") : TEXT("T_CloudWeather"), N, Equalise(Values, Shell), false);
 	}
-	UE_LOG(LogTemp, Display, TEXT("Perihelion cloud builder: weather, shape and detail textures written to %s"), *Folder);
-	return true;
 }
 
 UVolumeTexture* UPerihelionCloudBuilder::ImportWaveVolume(const FString& Folder, const FString& Name, const FString& RawFile, const int32 Size, const int32 Frames)
